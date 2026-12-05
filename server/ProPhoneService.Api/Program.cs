@@ -86,15 +86,15 @@ builder.Services.AddOptions<WorkshopOptions>()
 
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<WorkshopOptions>>().Value);
 
-// Ключ подписи JWT - только в окружении; в Development - fallback-ключ
+// Каждое окружение должно явно задать свой ключ подписи JWT
 var jwtKey = builder.Configuration["Jwt:Key"];
-if (string.IsNullOrWhiteSpace(jwtKey) && !builder.Environment.IsDevelopment())
+if (string.IsNullOrWhiteSpace(jwtKey))
 {
     throw new InvalidOperationException("Jwt:Key не задана; задайте Jwt__Key в окружении");
 }
-if (string.IsNullOrWhiteSpace(jwtKey))
+if (jwtKey.Trim() is "dev-only-signing-key-not-for-production" or "change-me-32-chars-minimum-secret")
 {
-    jwtKey = "dev-only-signing-key-not-for-production";
+    throw new InvalidOperationException("Jwt:Key содержит опубликованный шаблонный ключ; задайте новый случайный ключ");
 }
 if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
 {

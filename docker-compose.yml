@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
     environment:
       ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in .env}
-      Jwt__Key: ${JWT_KEY}
+      Jwt__Key: ${JWT_KEY:?Set a unique JWT_KEY in .env}
       Auth__MasterPhone: ${MASTER_PHONE:-}
       Auth__MasterVkUserId: ${MASTER_VK_USER_ID:-0}
       Messengers__Vk__GroupId: ${VK_GROUP_ID:-0}

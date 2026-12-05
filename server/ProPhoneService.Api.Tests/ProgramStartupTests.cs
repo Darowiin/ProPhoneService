@@ -105,15 +105,42 @@ public class ProgramStartupTests
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task Startup_DevelopmentWithBlankJwtKey_UsesFallback(string key)
+    [InlineData("Development", "")]
+    [InlineData("Development", "   ")]
+    [InlineData("Production", "")]
+    [InlineData("Production", "   ")]
+    public void Startup_BlankJwtKey_FailsFast(string environment, string key)
     {
-        using var factory = Factory("Development", host => host.UseSetting("Jwt:Key", key));
+        using var factory = Factory(environment, host => host.UseSetting("Jwt:Key", key));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("Jwt:Key", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("Development", "change-me-32-chars-minimum-secret")]
+    [InlineData("Development", "dev-only-signing-key-not-for-production")]
+    [InlineData("Production", "change-me-32-chars-minimum-secret")]
+    [InlineData("Production", "dev-only-signing-key-not-for-production")]
+    public void Startup_PublishedJwtKey_FailsFast(string environment, string key)
+    {
+        using var factory = Factory(environment, host => host.UseSetting("Jwt:Key", key));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("шаблонный ключ", exception.Message);
+        Assert.DoesNotContain(key, exception.Message);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Production")]
+    public async Task Startup_RandomJwtKey_Starts(string environment)
+    {
+        var key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        using var factory = Factory(environment, host => host.UseSetting("Jwt:Key", key));
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/health");
-
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 

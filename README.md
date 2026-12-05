@@ -57,7 +57,7 @@ cp .env.example .env
 | `DATABASE_MIGRATE_ON_STARTUP` | `Database__MigrateOnStartup` | Применение миграций при запуске; по умолчанию `true` |
 | `REVERSE_PROXY_KNOWN_PROXIES` | `ReverseProxy__KnownProxies` | IP доверенных прокси через запятую; по умолчанию доверяется только loopback |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | `ConnectionStrings__Default` | Пользователь, пароль и имя БД; Compose собирает строку подключения с `Host=db` |
-| `JWT_KEY` | `Jwt__Key` | Ключ подписи JWT, не менее 32 байт UTF-8 |
+| `JWT_KEY` | `Jwt__Key` | Обязательный ключ подписи JWT. Сгенерируйте отдельный ключ для каждого окружения командой `openssl rand -hex 32` |
 | `VK_GROUP_ID` | `Messengers__Vk__GroupId` | Положительный числовой ID сообщества |
 | `VK_GROUP_TOKEN` | `Messengers__Vk__Token` | Токен сообщества |
 | `VK_API_VERSION` | `Messengers__Vk__ApiVersion` | Версия VK API; по умолчанию `5.199` |
@@ -66,7 +66,9 @@ cp .env.example .env
 
 Корневой `.env` читает Docker Compose. При запуске API без Docker используются переменные из второго столбца или соответствующие секции `appsettings.Development.json`. Например, `Messengers__Vk__Token` соответствует `Messengers:Vk:Token`.
 
-Вне `Development` обязательны строка подключения, ключ JWT и настройки VK. В `Development` без ключа JWT используется ключ для разработки, а без настроек VK API запускается с отключённым Long Poll; доставка сообщений недоступна.
+Ключ JWT обязателен во всех окружениях. API при запуске проверяет, что ключ содержит не менее 32 байт UTF-8, и отклоняет ранее опубликованные шаблонные значения.
+
+Вне `Development` обязательны строка подключения и настройки VK. В `Development` без настроек VK API запускается с отключённым Long Poll.
 
 `.env` и `appsettings.Development.json` исключены из Git. Локальные файлы `.env`, `appsettings.Development.json` и `appsettings.Local.json` также исключены из контекста сборки Docker. Секреты VK задаются только на бэкенде.
 

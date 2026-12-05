@@ -66,6 +66,7 @@ public class AuthEndpointTests
             return new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
             {
                 host.UseSetting("Database:MigrateOnStartup", "false");
+                host.UseSetting("Jwt:Key", TestJwt.Key);
                 host.ConfigureTestServices(services =>
                 {
                     foreach (var order in PendingOrders) order.CreatedAt = _nowUtc.UtcDateTime;
