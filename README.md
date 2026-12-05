@@ -49,7 +49,7 @@
 cp .env.example .env
 ```
 
-Перед запуском заполнить настройки. При обновлении существующий `.env` сохраняется.
+Перед запуском заполнить настройки. Для `POSTGRES_PASSWORD` задать отдельный случайный пароль для каждого окружения, например 32 случайных байта в hex (`openssl rand -hex 32`). Compose требует непустой пароль. При обновлении существующий `.env` сохраняется.
 
 | Параметр в `.env` | Переменная контейнера API | Назначение |
 |------------------|--------------------------|------------|
@@ -115,7 +115,7 @@ docker compose ps
 |-----------|-----------------|
 | API | `http://localhost:8080` |
 | Проверка API | `http://localhost:8080/health` |
-| PostgreSQL | `localhost:5432` |
+| PostgreSQL | `db:5432` внутри сети Compose |
 
 Проверить ответ API и журнал:
 
@@ -130,11 +130,13 @@ docker compose logs --tail=100 api
 
 ### Бэкенд без Docker
 
-Сначала запустить PostgreSQL. Если используется БД из Docker Compose:
+Для запуска API на хосте можно поднять PostgreSQL в Docker с локальным доступом на `127.0.0.1:5432`:
 
 ```bash
-docker compose up -d --wait --wait-timeout 60 db
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait --wait-timeout 60 db
 ```
+
+По умолчанию локальный порт - `5432`. Если он занят, задайте `POSTGRES_LOCAL_PORT` в корневом `.env`, например `15432`, и укажите тот же порт в строке подключения на хосте.
 
 Создать локальный файл конфигурации:
 
@@ -142,7 +144,7 @@ docker compose up -d --wait --wait-timeout 60 db
 cp server/ProPhoneService.Api/appsettings.Development.json.example server/ProPhoneService.Api/appsettings.Development.json
 ```
 
-В `ConnectionStrings:Default` указать `Host=localhost`, порт 5432 и учётные данные из корневого `.env`. При значениях из шаблонов строка подключения уже соответствует БД. Добавить настройки VK, JWT и при необходимости мастера в локальную конфигурацию или переменные окружения согласно таблице выше.
+В `ConnectionStrings:Default` указать `Host=127.0.0.1`, локальный порт и учётные данные из корневого `.env`, включая `Password`. Добавить настройки VK, JWT и при необходимости мастера в локальную конфигурацию или переменные окружения согласно таблице выше.
 
 Восстановить зависимости и запустить API на том же порту 8080, который использует прокси фронтенда:
 
@@ -339,6 +341,8 @@ dotnet test server/ProPhoneService.Server.slnx --no-build
 
 Тесты используют HTTP-моки и не обращаются к реальному VK. Для тестов хранения нужна переменная `PROPHONE_TEST_POSTGRES_CONNECTION` с подключением к PostgreSQL и правом создания и удаления БД. Без неё эти тесты отмечаются пропущенными.
 
+При использовании PostgreSQL из Docker для этих тестов запустить БД с `docker-compose.local.yml`, как в разделе [«Бэкенд без Docker»](#бэкенд-без-docker).
+
 Пример для PowerShell:
 
 ```powershell
@@ -398,6 +402,14 @@ location /api/ {
 `proxy_pass` без завершающего `/` сохраняет префикс `/api`. Здесь nginx заменяет входной `X-Forwarded-For` реальным адресом клиента. После изменения конфигурации на VM выполнить `sudo nginx -t` и `sudo systemctl reload nginx`, затем пересоздать API через `docker compose up -d api`, чтобы применить `.env`.
 
 ### Обновление API
+
+На стенде используйте основной `docker-compose.yml`. PostgreSQL доступен контейнерам по адресу `db:5432`. Если на существующем томе настроен пароль из старого шаблона, смените его у роли PostgreSQL. Откройте `psql` внутри запущенного контейнера:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Выполните `\password`, введите новый пароль и завершите сеанс командой `\q`. Запишите тот же пароль в `POSTGRES_PASSWORD` в `.env` и пересоздайте контейнеры командой `docker compose up` ниже. Переменная `POSTGRES_PASSWORD` задаёт пароль при инициализации нового тома. Для существующего тома смена `.env` обновляет настройки подключения API.
 
 На VM из каталога репозитория выполнить:
 
