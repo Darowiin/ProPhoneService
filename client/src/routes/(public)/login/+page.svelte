@@ -12,6 +12,7 @@
 	const next = $derived(page.url.searchParams.get('next') ?? null);
 
 	let step = $state<'vk' | 'code'>('vk');
+	let replaceRecoveryCode = $state(false);
 	let identifier = $state('');
 	const loginTarget = $derived(isPhone(identifier)
 		? { phone: identifier.trim() }
@@ -101,7 +102,7 @@
 		busy = true;
 		formError = '';
 		try {
-			const authSession = await session.confirm(loginTarget, code, isPhone(identifier) ? identifier.trim() : '');
+			const authSession = await session.confirm(loginTarget, code, isPhone(identifier) ? identifier.trim() : '', replaceRecoveryCode);
 			if (authSession.role === 'Master') {
 				showToast('Вход мастера выполнен');
 				goto(next ?? '/master/orders');
@@ -153,6 +154,10 @@
 					<p class="form-error" role="alert">{formError}</p>
 				{/if}
 
+				{#if !isMockMode}
+					<label class="hint"><input type="checkbox" bind:checked={replaceRecoveryCode} /> Заменить резервный код после входа</label>
+					<p class="hint"><a class="hint-link" href="/recover">Потеряли доступ к VK? Восстановить кабинет</a></p>
+				{/if}
 				<div class="submit">
 					<Button type="button" size="lg" disabled={busy} onclick={sendCode}>
 						{busy ? 'Отправляем…' : 'Получить код'}

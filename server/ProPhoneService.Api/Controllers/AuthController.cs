@@ -11,6 +11,7 @@ namespace ProPhoneService.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class AuthController(AuthService authService, AuthOptions authOptions) : ControllerBase
 {
     /// <summary>
@@ -45,7 +46,7 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
     {
         try
         {
-            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, request.VkUserId);
+            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, request.VkUserId, request.ReplaceRecoveryCode);
             return HandleSession(outcome);
         }
         catch (ConcurrencyConflictException)
@@ -99,7 +100,7 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
             outcome.Tokens.ClientId,
             outcome.Tokens.Role,
             outcome.Tokens.AccessToken,
-            outcome.Tokens.AccessTokenExpiresAtUtc));
+            outcome.Tokens.AccessTokenExpiresAtUtc) { RecoveryCode = outcome.RecoveryCode });
     }
 
     private void SetRefreshCookie(string refreshToken)

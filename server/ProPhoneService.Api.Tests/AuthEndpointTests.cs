@@ -142,6 +142,8 @@ public class AuthEndpointTests
                         .ReturnsAsync(1);
 
                     var accountRepository = new Mock<IAccountRepository>();
+                    accountRepository.Setup(x => x.IsSessionCurrentAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync((Guid id, int version, CancellationToken _) => Accounts.Any(a => a.Id == id && a.SessionVersion == version));
                     accountRepository
                         .Setup(r => r.GetByClientIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync((Guid clientId, CancellationToken _) =>

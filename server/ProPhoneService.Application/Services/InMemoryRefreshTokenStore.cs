@@ -10,7 +10,7 @@ namespace ProPhoneService.Application.Services;
 /// </summary>
 public class InMemoryRefreshTokenStore : IRefreshTokenStore, IDisposable
 {
-    private readonly ConcurrentDictionary<string, (Guid AccountId, DateTimeOffset ExpiresAtUtc)> _tokens = new();
+    private readonly ConcurrentDictionary<string, RefreshTokenSession> _tokens = new();
 
     private readonly TimeProvider _timeProvider;
     private readonly ITimer _cleanupTimer;
@@ -41,22 +41,27 @@ public class InMemoryRefreshTokenStore : IRefreshTokenStore, IDisposable
     public void Dispose() => _cleanupTimer.Dispose();
 
     /// <inheritdoc />
-    public string Issue(Guid accountId, DateTimeOffset expiresAtUtc)
+    public string Issue(Guid accountId, DateTimeOffset expiresAtUtc, int sessionVersion = 0)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        _tokens[token] = (accountId, expiresAtUtc);
+        _tokens[token] = new RefreshTokenSession
+        {
+            AccountId = accountId,
+            SessionVersion = sessionVersion,
+            ExpiresAtUtc = expiresAtUtc,
+        };
 
         return token;
     }
 
     /// <inheritdoc />
-    public Guid? TryConsume(string? token)
+    public RefreshTokenSession? TryConsume(string? token)
     {
         if (token is null || !_tokens.TryRemove(token, out var entry))
         {
             return null;
         }
 
-        return entry.ExpiresAtUtc <= _timeProvider.GetUtcNow() ? null : entry.AccountId;
+        return entry.ExpiresAtUtc <= _timeProvider.GetUtcNow() ? null : entry;
     }
 }

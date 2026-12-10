@@ -90,7 +90,7 @@ public class AuthService(
     /// Погасить код, активировать связанную заявку и выдать сессию аккаунта
     /// </summary>
     public async Task<AuthOutcome> ConfirmAsync(string? phone, string? code, CancellationToken cancellationToken = default,
-        Guid? orderId = null, string? vkUserId = null)
+        Guid? orderId = null, string? vkUserId = null, bool replaceRecoveryCode = false)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -98,7 +98,7 @@ public class AuthService(
         }
 
         var outcome = await ExecuteForBindingAsync(phone, orderId, vkUserId,
-            binding => ConfirmCoreAsync(binding, code.Trim(), cancellationToken), cancellationToken);
+            binding => ConfirmCoreAsync(binding, code.Trim(), replaceRecoveryCode && orderId is null, cancellationToken), cancellationToken);
 
         // Транзакция с заявкой, аккаунтом и погашенным кодом уже зафиксирована.
         if (outcome.ActivatedOrder is not null)
@@ -174,7 +174,7 @@ public class AuthService(
     private static AuthOutcome MissingBinding() =>
         AuthOutcome.Failure(400, "VK не привязан", "Проверьте данные или откройте VK по ссылке из заявки");
 
-    private async Task<AuthOutcome> ConfirmCoreAsync(MessengerBinding binding, string code, CancellationToken ct)
+    private async Task<AuthOutcome> ConfirmCoreAsync(MessengerBinding binding, string code, bool replaceRecoveryCode, CancellationToken ct)
     {
         var authCode = await authCodeRepository.GetByBindingIdAsync(binding.Id, ct);
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -291,10 +291,16 @@ public class AuthService(
             pending.ConfirmClient(client.Id);
         }
 
+        string? recoveryCode = null;
+        if (account!.Role == AccountRole.Client && (account.RecoveryCodeHash is null || replaceRecoveryCode))
+        {
+            recoveryCode = RecoveryCode.Issue(account);
+        }
+
         authCodeRepository.Remove(authCode);
         await clientRepository.SaveChangesAsync(ct);
 
-        return AuthOutcome.Success(IssueTokens(account!.Id, client.Id, account.Role, now), pending);
+        return AuthOutcome.Success(IssueTokens(account, now), pending) with { RecoveryCode = recoveryCode };
     }
 
     private static AuthOutcome InvalidPhone() =>
@@ -311,24 +317,22 @@ public class AuthService(
             return AuthOutcome.Failure(401, "Refresh-токен отсутствует", "Войдите заново");
         }
 
-        var accountId = refreshStore.TryConsume(refreshToken);
-        if (accountId is null)
+        var session = refreshStore.TryConsume(refreshToken);
+        if (session is null)
         {
             return AuthOutcome.Failure(401, "Недействительный refresh-токен", "Войдите заново");
         }
 
-        var account = await accountRepository.GetByIdAsync(accountId.Value, cancellationToken);
+        var account = await accountRepository.GetByIdAsync(session.AccountId, cancellationToken);
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
-        return account is null
+        return account is null || account.SessionVersion != session.SessionVersion
             ? AuthOutcome.Failure(401, "Недействительный refresh-токен", "Войдите заново")
-            : AuthOutcome.Success(IssueTokens(account.Id, account.ClientId, account.Role, nowUtc));
+            : AuthOutcome.Success(IssueTokens(account, nowUtc));
     }
 
     private (string AccessToken, DateTime ExpiresAtUtc) IssueAccessToken(
-        Guid accountId,
-        Guid clientId,
-        AccountRole role,
+        Account account,
         DateTime nowUtc)
     {
         var expiresAt = nowUtc.AddMinutes(authOptions.AccessTokenLifetimeMinutes);
@@ -341,9 +345,10 @@ public class AuthService(
             audience: jwtOptions.Audience,
             claims:
             [
-                new Claim(AuthClaims.Subject, accountId.ToString()),
-                new Claim(AuthClaims.ClientId, clientId.ToString()),
-                new Claim(AuthClaims.Role, role.ToString()),
+                new Claim(AuthClaims.Subject, account.Id.ToString()),
+                new Claim(AuthClaims.ClientId, account.ClientId.ToString()),
+                new Claim(AuthClaims.Role, account.Role.ToString()),
+                new Claim(AuthClaims.SessionVersion, account.SessionVersion.ToString(CultureInfo.InvariantCulture)),
             ],
             expires: expiresAt,
             signingCredentials: credentials);
@@ -351,14 +356,13 @@ public class AuthService(
         return (new JwtSecurityTokenHandler().WriteToken(token), expiresAt);
     }
 
-    private AuthTokens IssueTokens(Guid accountId, Guid clientId, AccountRole role, DateTime nowUtc)
+    private AuthTokens IssueTokens(Account account, DateTime nowUtc)
     {
-        var (accessToken, expiresAt) = IssueAccessToken(accountId, clientId, role, nowUtc);
-        var refreshToken = refreshStore.Issue(
-            accountId,
-            timeProvider.GetUtcNow().AddDays(authOptions.RefreshTokenLifetimeDays));
+        var (accessToken, expiresAt) = IssueAccessToken(account, nowUtc);
+        var refreshToken = refreshStore.Issue(account.Id,
+            timeProvider.GetUtcNow().AddDays(authOptions.RefreshTokenLifetimeDays), account.SessionVersion);
 
-        return new AuthTokens(accountId, clientId, role, accessToken, expiresAt, refreshToken);
+        return new AuthTokens(account.Id, account.ClientId, account.Role, accessToken, expiresAt, refreshToken);
     }
 
     private static string GenerateCode()

@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         string? connectionString = null)
     {
         services.AddScoped<AuditInterceptor>();
+        services.AddScoped<VkAccountRecoveryService>();
 
         services.AddDbContext<ProPhoneServiceDbContext>((sp, options) =>
         {

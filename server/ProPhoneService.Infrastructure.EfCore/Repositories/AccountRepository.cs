@@ -10,6 +10,9 @@ namespace ProPhoneService.Infrastructure.EfCore.Repositories;
 public class AccountRepository(ProPhoneServiceDbContext context)
     : EfRepository<Account>(context), IAccountRepository
 {
+    public Task<bool> IsSessionCurrentAsync(Guid accountId, int version, CancellationToken cancellationToken) =>
+        Set.AnyAsync(x => x.Id == accountId && x.SessionVersion == version, cancellationToken);
+
     /// <inheritdoc />
     public Task<Account?> GetByClientIdAsync(Guid clientId, CancellationToken cancellationToken = default)
     {

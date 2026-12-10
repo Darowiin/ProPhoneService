@@ -64,6 +64,7 @@ public class CreateOrderEndpointTests
                 host.UseSetting("Notifications:RetryDelay", "00:00:00");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var deviceRepo = new Mock<IRepository<Device>>();
                     deviceRepo
                         .Setup(r => r.AddAsync(It.IsAny<Device>(), It.IsAny<CancellationToken>()))

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '../app.css';
+	import RecoveryCodeDialog from '#lib/auth/RecoveryCodeDialog.svelte';
 	import { initSession } from '#lib/auth/session.svelte.ts';
 
 	let { children } = $props();
@@ -8,3 +9,4 @@
 </script>
 
 {@render children()}
+<RecoveryCodeDialog />

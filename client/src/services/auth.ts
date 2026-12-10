@@ -67,7 +67,7 @@ export async function requestCode(target: VkCodeTarget): Promise<void> {
 	await request<void>('/auth/request-code', { method: 'POST', body: JSON.stringify(target) });
 }
 
-export async function confirm(target: VkCodeTarget, code: string, phone = ''): Promise<AuthSession> {
+export async function confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession & { recoveryCode?: string }> {
 	if (isMockMode) {
 		await delay(400);
 		return {
@@ -84,10 +84,12 @@ export async function confirm(target: VkCodeTarget, code: string, phone = ''): P
 		role: AccountRole;
 		accessToken: string;
 		accessTokenExpiresAtUtc: string;
-	}>('/auth/confirm', { method: 'POST', body: JSON.stringify({ ...target, code }) });
+		recoveryCode?: string;
+	}>('/auth/confirm', { method: 'POST', body: JSON.stringify({ ...target, code, replaceRecoveryCode }) });
 
 	return {
 		phone,
+		recoveryCode: res.recoveryCode,
 		role: res.role,
 		clientId: res.clientId,
 		accessToken: res.accessToken,

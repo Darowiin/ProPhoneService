@@ -41,6 +41,7 @@ public class MessengerLinkApiTests
                 services.Remove(expiration);
 
                 var accounts = new Mock<IAccountRepository>();
+                accounts.Setup(x => x.IsSessionCurrentAsync(It.IsAny<Guid>(), 0, It.IsAny<CancellationToken>())).ReturnsAsync(true);
                 accounts.Setup(x => x.GetByIdAsync(AccountId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new Account { Id = AccountId, ClientId = ClientId });
                 var clients = new Mock<IClientRepository>();

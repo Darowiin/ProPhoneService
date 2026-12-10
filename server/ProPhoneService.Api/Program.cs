@@ -134,6 +134,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal!;
+                var version = principal.FindFirst(AuthClaims.SessionVersion)?.Value ?? "0";
+                var accounts = context.HttpContext.RequestServices.GetRequiredService<ProPhoneService.Domain.Repositories.IAccountRepository>();
+                if (!Guid.TryParse(principal.FindFirst(AuthClaims.Subject)?.Value, out var accountId)
+                    || !int.TryParse(version, out var expected)
+                    || !await accounts.IsSessionCurrentAsync(accountId, expected, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("Сессия завершена");
+                }
+            },
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = jwtOptions.Issuer,

@@ -21,6 +21,11 @@ public sealed record AuthOutcome(
     internal RepairOrder? ActivatedOrder { get; init; }
 
     /// <summary>
+    /// Новый резервный код для однократного показа клиенту
+    /// </summary>
+    public string? RecoveryCode { get; init; }
+
+    /// <summary>
     /// Успешный исход с сессией
     /// </summary>
     public static AuthOutcome Success(AuthTokens tokens, RepairOrder? activatedOrder = null) =>

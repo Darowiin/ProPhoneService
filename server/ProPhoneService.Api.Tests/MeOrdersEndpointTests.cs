@@ -41,6 +41,7 @@ public class MeOrdersEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var repository = new Mock<IRepairOrderRepository>();
                     repository
                         .Setup(r => r.GetPageByClientIdAsync(

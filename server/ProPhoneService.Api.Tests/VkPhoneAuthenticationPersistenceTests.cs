@@ -1,4 +1,9 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
@@ -109,6 +114,8 @@ public class VkPhoneAuthenticationPersistenceTests
 
         Assert.Equal(200, first.StatusCode);
         Assert.Equal(400, replay.StatusCode);
+        Assert.NotNull(first.RecoveryCode);
+        Assert.Null(second.RecoveryCode);
         Assert.Equal(first.Tokens!.AccountId, second.Tokens!.AccountId);
         Assert.Equal(RepairStatus.Created, (await db.Set<RepairOrder>().SingleAsync(x => x.Id == order.Id)).Status);
         Assert.Equal(first.Tokens.ClientId, (await db.Set<RepairOrder>().SingleAsync(x => x.Id == order.Id)).ClientId);
@@ -125,6 +132,73 @@ public class VkPhoneAuthenticationPersistenceTests
         Assert.Equal("42", notification.Recipient);
         Assert.Equal(NotificationDeliveryStatus.Sent, notification.Status);
         Assert.Equal(1, notification.Attempts);
+    }
+
+    [PostgresFact]
+    public async Task RecoveryEndpoints_ConfirmNewVkAndRejectPriorBearerAndCookie()
+    {
+        await using var database = await Database.CreateAsync();
+        await using var db = database.Context();
+        var flow = new Flow(db, new Clock());
+        var (order, token) = await flow.PendingAsync();
+        await flow.Callback(token);
+        using var factory = ProgramStartupTests.Factory("Development", host =>
+        {
+            host.UseSetting("ConnectionStrings:Default", db.Database.GetConnectionString());
+            host.ConfigureTestServices(services => services.AddSingleton(flow.Notifier()));
+        });
+        using var http = factory.CreateClient();
+        var response = await http.PostAsJsonAsync("/api/auth/confirm", new
+        {
+            orderId = order.Id, code = (await db.Set<AuthCode>().SingleAsync()).Code,
+        });
+        response.EnsureSuccessStatusCode();
+        var login = (await response.Content.ReadFromJsonAsync<JsonElement>());
+        var recoveryCode = login.GetProperty("recoveryCode").GetString();
+        http.WithToken(login.GetProperty("accessToken").GetString()!);
+        var request = new { recoveryCode, vkUserId = "77" };
+        Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync("/api/auth/recovery/request", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/me")).StatusCode);
+        var confirmation = new { recoveryCode, request.vkUserId, code = Regex.Match(flow.Messages.Last(), @"\b[0-9]{6}\b").Value };
+        Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync("/api/auth/recovery/confirm", confirmation)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/api/auth/refresh", null)).StatusCode);
+    }
+
+    [PostgresFact]
+    public async Task Recovery_RequiresBothCodesAndNewRecipient_RevokesOldSessionAndPreservesOrder()
+    {
+        await using var database = await Database.CreateAsync();
+        await using var db = database.Context();
+        var clock = new Clock();
+        var flow = new Flow(db, clock);
+        var (order, token) = await flow.PendingAsync();
+        await flow.Callback(token);
+        var auth = flow.Auth;
+        var login = await auth.ConfirmAsync(null, (await db.Set<AuthCode>().SingleAsync()).Code, orderId: order.Id);
+        var backup = Assert.IsType<string>(login.RecoveryCode);
+        var recovery = new VkAccountRecoveryService(db, new MessengerBindingRepository(db), flow.Notifier(),
+            new AuthOptions(), clock, NullLogger<VkAccountRecoveryService>.Instance);
+        Assert.Equal(RecoveryResult.Success, await recovery.RequestAsync(backup, "77", default));
+        var otp = Regex.Match(flow.Messages.Last(), @"\b[0-9]{6}\b").Value;
+        Assert.Equal(RecoveryResult.Invalid, await recovery.ConfirmAsync(backup, "78", otp, default));
+        Assert.Equal("42", (await db.Set<MessengerBinding>().SingleAsync()).RecipientId);
+        clock.Now = clock.Now.AddHours(1);
+        Assert.Equal(RecoveryResult.Invalid, await recovery.ConfirmAsync(backup, "77", otp, default));
+        Assert.Equal(RecoveryResult.Success, await recovery.RequestAsync(backup, "77", default));
+        otp = Regex.Match(flow.Messages.Last(), @"\b[0-9]{6}\b").Value;
+        Assert.Equal(RecoveryResult.Success, await recovery.ConfirmAsync(backup, "77", otp, default));
+        db.ChangeTracker.Clear();
+        Assert.Equal(RecoveryResult.Invalid, await recovery.ConfirmAsync(backup, "77", otp, default));
+        Assert.False(await new AccountRepository(db).IsSessionCurrentAsync(login.Tokens!.AccountId, 0, default));
+        Assert.Equal(401, (await auth.Refresh(login.Tokens.RefreshToken)).StatusCode);
+        Assert.Equal("77", (await db.Set<MessengerBinding>().SingleAsync()).RecipientId);
+        await auth.RequestCodeAsync(null, vkUserId: "77");
+        var restored = await auth.ConfirmAsync(null, (await db.Set<AuthCode>().SingleAsync()).Code, vkUserId: "77");
+        Assert.Equal(login.Tokens.AccountId, restored.Tokens!.AccountId);
+        Assert.Equal(restored.Tokens.ClientId, (await db.Set<RepairOrder>().SingleAsync()).ClientId);
+        Assert.NotNull(restored.RecoveryCode);
+        Assert.NotEqual(backup, restored.RecoveryCode);
     }
 
     [PostgresFact]

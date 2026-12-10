@@ -10,7 +10,7 @@ namespace ProPhoneService.Api.Tests;
 
 public class ProgramStartupTests
 {
-    private static WebApplicationFactory<Program> Factory(string environment, Action<IWebHostBuilder>? configure = null) =>
+    internal static WebApplicationFactory<Program> Factory(string environment, Action<IWebHostBuilder>? configure = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
             host.UseSetting(WebHostDefaults.EnvironmentKey, environment);

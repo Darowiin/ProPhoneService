@@ -28,4 +28,9 @@ public record ConfirmAuthRequest
     [Required(ErrorMessage = "Введите код")]
     [RegularExpression(@"^\d{6}$", ErrorMessage = "Код должен состоять из 6 цифр")]
     public string Code { get; init; } = "";
+
+    /// <summary>
+    /// Признак замены резервного кода после подтверждения входа
+    /// </summary>
+    public bool ReplaceRecoveryCode { get; init; }
 }

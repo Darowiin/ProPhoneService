@@ -55,6 +55,7 @@ public class MasterStatsEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     services.RemoveAll<TimeProvider>();
                     services.AddSingleton(Clock);
                     services.RemoveAll<IRepairOrderRepository>();

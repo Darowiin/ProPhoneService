@@ -4,6 +4,7 @@ import { isMockMode } from '../../services/api.ts';
 import type { AuthSession, VkCodeTarget } from '../../services/auth.ts';
 
 let current = $state<AuthSession | null>(null);
+let recoveryCode = $state<string | null>(null);
 let restored = $state(false);
 
 const STORAGE_KEY = 'pps-auth';
@@ -90,6 +91,8 @@ async function restoreOnce(): Promise<void> {
 }
 
 export const session = {
+	get recoveryCode() { return recoveryCode; },
+	dismissRecoveryCode() { recoveryCode = null; },
 	/** Signed-in user, or null. Reactive. */
 	get user(): AuthSession | null {
 		return current;
@@ -110,8 +113,9 @@ export const session = {
 		return auth.requestCode(target);
 	},
 	/** Exchanges the code for tokens and signs the user in. */
-	async confirm(target: VkCodeTarget, code: string, phone = ''): Promise<AuthSession> {
-		const authSession = await auth.confirm(target, code, phone);
+	async confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession> {
+		const { recoveryCode: issued, ...authSession } = await auth.confirm(target, code, phone, replaceRecoveryCode);
+		recoveryCode = issued ?? null;
 		auth.rememberPhone(phone);
 		current = authSession;
 		persist(authSession);
@@ -120,8 +124,7 @@ export const session = {
 	async logout(): Promise<void> {
 		// No dedicated logout endpoint in card 1: dropping the cookie happens
 		// client-side (refresh will fail -> 401).
-		current = null;
-		persist(null);
+		dropSession();
 	}
 };
 
@@ -132,6 +135,7 @@ export function initSession(): void {
 
 /** Clears the local session (e.g. on a failed refresh after 401). */
 export function dropSession(): void {
+	recoveryCode = null;
 	current = null;
 	persist(null);
 }

@@ -19,4 +19,9 @@ public static class AuthClaims
     /// Роль аккаунта (<see cref="Enum.AccountRole"/>)
     /// </summary>
     public const string Role = "role";
+
+    /// <summary>
+    /// Версия сессии для проверки отзыва токена
+    /// </summary>
+    public const string SessionVersion = "session_version";
 }

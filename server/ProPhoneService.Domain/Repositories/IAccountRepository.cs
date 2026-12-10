@@ -11,4 +11,9 @@ public interface IAccountRepository : IRepository<Account>
     /// Найти аккаунт по идентификатору клиента или <c>null</c>, если не найден
     /// </summary>
     Task<Account?> GetByClientIdAsync(Guid clientId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Проверить, соответствует ли версия сессии текущей версии аккаунта
+    /// </summary>
+    Task<bool> IsSessionCurrentAsync(Guid accountId, int version, CancellationToken cancellationToken);
 }

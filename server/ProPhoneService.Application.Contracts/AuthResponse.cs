@@ -1,4 +1,5 @@
 using ProPhoneService.Domain.Shared.Enum;
+using System.Text.Json.Serialization;
 
 namespace ProPhoneService.Application.Contracts;
 
@@ -15,4 +16,11 @@ public record AuthResponse(
     Guid ClientId,
     AccountRole Role,
     string AccessToken,
-    DateTime AccessTokenExpiresAtUtc);
+    DateTime AccessTokenExpiresAtUtc)
+{
+    /// <summary>
+    /// Резервный код для однократного показа при выдаче
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecoveryCode { get; init; }
+}

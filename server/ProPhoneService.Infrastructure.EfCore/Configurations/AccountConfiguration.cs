@@ -14,5 +14,7 @@ public class AccountConfiguration : IEntityTypeConfiguration<Account>
     {
         // Один аккаунт на одного клиента
         builder.HasIndex(x => x.ClientId).IsUnique();
+        builder.HasIndex(x => x.RecoveryCodeHash).IsUnique();
+        builder.Property(x => x.SessionVersion).IsConcurrencyToken();
     }
 }
