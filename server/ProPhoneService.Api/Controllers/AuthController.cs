@@ -16,7 +16,7 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
     /// <summary>
     /// Запросить одноразовый код через VK
     /// </summary>
-    /// <param name="request">Телефон для получения кода</param>
+    /// <param name="request">Номер заявки, VK ID или телефон ранее привязанного аккаунта</param>
     [HttpPost("request-code")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -25,16 +25,16 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
         [FromBody] RequestCodeRequest request,
         CancellationToken cancellationToken = default)
     {
-        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken);
+        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken, request.OrderId, request.VkUserId);
 
         return MapOutcome(outcome);
     }
 
     /// <summary>
-    /// Подтвердить телефон кодом: верный код - создаются аккаунт и клиент (если аккаунта ещё нет),
+    /// Подтвердить заявку или вход кодом VK: для новой привязки создаётся аккаунт,
     /// выдаются access и refresh-токены (refresh - HttpOnly cookie)
     /// </summary>
-    /// <param name="request">Телефон и код</param>
+    /// <param name="request">Идентификатор запроса и код VK</param>
     [HttpPost("confirm")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -45,7 +45,7 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
     {
         try
         {
-            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken);
+            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, request.VkUserId);
             return HandleSession(outcome);
         }
         catch (ConcurrencyConflictException)

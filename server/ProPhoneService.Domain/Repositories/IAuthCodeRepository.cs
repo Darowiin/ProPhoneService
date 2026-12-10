@@ -8,13 +8,13 @@ namespace ProPhoneService.Domain.Repositories;
 public interface IAuthCodeRepository : IRepository<AuthCode>
 {
     /// <summary>
-    /// Выполнить операцию в транзакции, сериализуя запросы для одного телефона
+    /// Выполнить операцию в транзакции, сериализуя запросы для одного получателя VK
     /// </summary>
-    Task<T> ExecuteForPhoneAsync<T>(string phone, Func<Task<T>> operation,
+    Task<T> ExecuteForRecipientAsync<T>(string recipientId, Func<Task<T>> operation,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Найти активную запись кода по телефону или <c>null</c>, если не запрашивался
+    /// Найти запись кода по привязке или <c>null</c>, если не запрашивался
     /// </summary>
-    Task<AuthCode?> GetByPhoneAsync(string phone, CancellationToken cancellationToken = default);
+    Task<AuthCode?> GetByBindingIdAsync(Guid bindingId, CancellationToken cancellationToken = default);
 }

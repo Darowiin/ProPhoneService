@@ -6,12 +6,12 @@ using static ProPhoneService.Api.Tests.MessengerBindingPersistenceTests;
 namespace ProPhoneService.Api.Tests;
 
 /// <summary>
-/// Создание и пересоздание текущей схемы одной начальной миграцией
+/// Создание, откат и повторное применение миграций текущей схемы
 /// </summary>
 public class InitialMigrationPersistenceTests
 {
     [PostgresFact]
-    public async Task InitialCreate_CreatesCurrentSchemaAndCanBeRolledBackAndReapplied()
+    public async Task Migrations_CreateCurrentSchemaAndCanBeRolledBackAndReapplied()
     {
         await using var database = await Database.CreateAsync(migrate: false);
         await using var db = database.Context();
@@ -20,8 +20,10 @@ public class InitialMigrationPersistenceTests
         await db.Database.MigrateAsync();
         await db.Database.MigrateAsync();
 
-        var migration = Assert.Single(await db.Database.GetAppliedMigrationsAsync());
-        Assert.EndsWith("_InitialCreate", migration);
+        var migrations = db.Database.GetMigrations().ToArray();
+        Assert.EndsWith("_InitialCreate", migrations[0]);
+        Assert.Contains(migrations, name => name.EndsWith("_ScopeVkCodesToBindings", StringComparison.Ordinal));
+        Assert.Equal(migrations, await db.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.False(db.Database.HasPendingModelChanges());
         Assert.Equal(new[]
@@ -58,7 +60,7 @@ public class InitialMigrationPersistenceTests
 
         await db.Database.MigrateAsync();
 
-        Assert.Equal(migration, Assert.Single(await db.Database.GetAppliedMigrationsAsync()));
+        Assert.Equal(migrations, await db.Database.GetAppliedMigrationsAsync());
         Assert.Equal(10, await db.Services.CountAsync());
     }
 }

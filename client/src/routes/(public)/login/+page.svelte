@@ -11,25 +11,11 @@
 	// ?next=/account or /master/orders after a guard redirect.
 	const next = $derived(page.url.searchParams.get('next') ?? null);
 
-	let step = $state<'phone' | 'code'>('phone');
-	let phone = $state('');
-	let phoneDigits = $derived(phone.replace(/\D/g, ''));
-
-	/** Телефонная маска: +7 (916) 234-56-78. */
-	function formatPhone(raw: string): string {
-		let digits = raw.replace(/\D/g, '');
-		if (digits.startsWith('8')) digits = `7${digits.slice(1)}`;
-		if (!digits.startsWith('7')) digits = `7${digits}`;
-		digits = digits.slice(0, 11);
-		const rest = digits.slice(1);
-		let output = '+7';
-		if (rest.length > 0) output += ` (${rest.slice(0, 3)}`;
-		if (rest.length >= 3) output += ')';
-		if (rest.length > 3) output += ` ${rest.slice(3, 6)}`;
-		if (rest.length > 6) output += `-${rest.slice(6, 8)}`;
-		if (rest.length > 8) output += `-${rest.slice(8, 10)}`;
-		return output;
-	}
+	let step = $state<'vk' | 'code'>('vk');
+	let identifier = $state('');
+	const loginTarget = $derived(isPhone(identifier)
+		? { phone: identifier.trim() }
+		: { vkUserId: identifier.trim() });
 	let code = $state('');
 	let busy = $state(false);
 	let formError = $state('');
@@ -65,20 +51,20 @@
 		if (step === 'code' && /^\d{6}$/.test(code)) void submitCode();
 	});
 
-	function validatePhone(): boolean {
+	function validateIdentifier(): boolean {
 		formError = '';
-		if (!isPhone(`+7${phoneDigits.slice(1)}`)) {
-			formError = 'Укажите телефон в формате +7 (XXX) XXX-XX-XX.';
+		if (!isPhone(identifier) && !/^[1-9]\d{0,18}$/.test(identifier.trim())) {
+			formError = 'Укажите числовой VK ID или сохранённый телефон в формате +7XXXXXXXXXX.';
 			return false;
 		}
 		return true;
 	}
 
 	async function sendCode(): Promise<void> {
-		if (busy || !validatePhone()) return;
+		if (busy || !validateIdentifier()) return;
 		busy = true;
 		try {
-			await session.requestCode(`+7${phoneDigits.slice(1)}`);
+			await session.requestCode(loginTarget);
 			step = 'code';
 			formError = '';
 			code = '';
@@ -115,7 +101,7 @@
 		busy = true;
 		formError = '';
 		try {
-			const authSession = await session.confirm(`+7${phoneDigits.slice(1)}`, code);
+			const authSession = await session.confirm(loginTarget, code, isPhone(identifier) ? identifier.trim() : '');
 			if (authSession.role === 'Master') {
 				showToast('Вход мастера выполнен');
 				goto(next ?? '/master/orders');
@@ -131,8 +117,8 @@
 		}
 	}
 
-	function backToPhone(): void {
-		step = 'phone';
+	function backToVkId(): void {
+		step = 'vk';
 		formError = '';
 		code = '';
 	}
@@ -143,7 +129,7 @@
 		<div class="card">
 			<Eyebrow>Личный кабинет</Eyebrow>
 
-			{#if step === 'phone'}
+			{#if step === 'vk'}
 				<h1 class="title">Рады вас видеть снова</h1>
 				<p class="lead">Войдите, чтобы следить за ремонтом и видеть историю обращений.</p>
 
@@ -151,15 +137,14 @@
 				<p class="form-note">Пароль не нужен — отправим вам код.</p>
 
 				<div class="field">
-					<label class="label" for="phone">Телефон</label>
+					<label class="label" for="vk-id">VK ID или сохранённый телефон</label>
 					<input
-						id="phone"
+						id="vk-id"
 						class="input"
-						class:input--error={formError.includes('телефон')}
+						class:input--error={formError.includes('VK ID')}
 						inputmode="tel"
-						placeholder="+7 (___) ___-__-__"
-						value={phone}
-						oninput={(e) => (phone = formatPhone((e.currentTarget as HTMLInputElement).value))}
+						maxlength="19"
+						bind:value={identifier}
 						onkeydown={(e) => e.key === 'Enter' && sendCode()}
 					/>
 				</div>
@@ -178,8 +163,8 @@
 					{#if isMockMode}
 						Демо-режим: код вернём прямо в уведомлении — бэкенд не поднят.
 					{:else}
-						Пришлём одноразовый код в VK по номеру телефона. Отдельная регистрация не
-						нужна: кабинет создаётся вместе с заявкой на ремонт.
+						Чтобы узнать свой VK ID, отправьте <strong>id</strong> в чат сообщества
+						«про телефон» в VK.
 					{/if}
 				</p>
 				<p class="hint">
@@ -188,11 +173,11 @@
 				</p>
 			{:else}
 				<h1 class="title">Осталось ввести код</h1>
-				<p class="lead">Подтвердите телефон, чтобы продолжить в личный кабинет.</p>
+				<p class="lead">Введите код из сообщения сообщества VK, чтобы войти в личный кабинет.</p>
 
-				<h2 class="form-title">Подтверждение телефона</h2>
+				<h2 class="form-title">Подтверждение входа</h2>
 				<p class="form-note">
-					Отправили код в VK на <strong>{phone}</strong>
+					Отправили код в диалог с ботом VK
 				</p>
 
 				<div class="code-group" aria-label="Код из 6 цифр">
@@ -235,7 +220,7 @@
 					{:else}
 						<button class="action" type="button" onclick={resendCode}>Отправить код повторно</button>
 					{/if}
-					<button class="action" type="button" onclick={backToPhone}>← Вернуться к вводу телефона</button>
+					<button class="action" type="button" onclick={backToVkId}>← Изменить данные для входа</button>
 				</div>
 			{/if}
 		</div>
@@ -320,10 +305,6 @@
 		font-size: 13px;
 		color: var(--muted);
 		margin-top: 4px;
-	}
-
-	.form-note strong {
-		color: var(--text);
 	}
 
 	.field {

@@ -330,14 +330,11 @@
 		vkBusy = true;
 		vkError = '';
 		try {
-			const authSession = await session.confirm(vkPhone || `+7${phoneDigits.slice(1)}`, vkCode);
+			const authSession = await session.confirm({ orderId: vkOrderId }, vkCode, vkPhone);
 			if (authSession.role === 'Master') {
 				goto('/master/orders');
 				return;
 			}
-			// Повторный код мог авторизовать прежний аккаунт: новая гостевая
-			// заявка остаётся PendingContact. В success идём только если
-			// конкретная заявка доступна клиенту и активирована.
 			const activated = await isOrderActiveForClient(vkOrderId);
 			if (!activated) {
 				vkError = 'Заявка не активирована этим кодом. Оформите заявку заново.';
@@ -362,7 +359,7 @@
 			return;
 		}
 		try {
-			await session.requestCode(`+7${phoneDigits.slice(1)}`);
+			await session.requestCode({ orderId: vkOrderId });
 			startVkResendTimer();
 		} catch (error) {
 			vkError = error instanceof Error ? error.message : 'Не удалось отправить код повторно.';

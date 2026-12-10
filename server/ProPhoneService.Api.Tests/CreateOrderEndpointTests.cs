@@ -87,10 +87,10 @@ public class CreateOrderEndpointTests
 
                     var authCodeRepo = new Mock<IAuthCodeRepository>();
                     authCodeRepo
-                        .Setup(r => r.ExecuteForPhoneAsync(It.IsAny<string>(), It.IsAny<Func<Task<AuthOutcome>>>(), It.IsAny<CancellationToken>()))
+                        .Setup(r => r.ExecuteForRecipientAsync(It.IsAny<string>(), It.IsAny<Func<Task<AuthOutcome>>>(), It.IsAny<CancellationToken>()))
                         .Returns((string _, Func<Task<AuthOutcome>> operation, CancellationToken _) => operation());
                     authCodeRepo
-                        .Setup(r => r.GetByPhoneAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .Setup(r => r.GetByBindingIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync((string email, CancellationToken _) => AuthCodes.GetValueOrDefault(email));
                     authCodeRepo
                         .Setup(r => r.AddAsync(It.IsAny<AuthCode>(), It.IsAny<CancellationToken>()))

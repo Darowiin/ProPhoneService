@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace ProPhoneService.Application.Contracts;
 
 /// <summary>
@@ -8,8 +6,17 @@ namespace ProPhoneService.Application.Contracts;
 public record RequestCodeRequest
 {
     /// <summary>
-    /// Телефон, связанный с получателем VK
+    /// Телефон ранее привязанного аккаунта. Укажите только один способ поиска привязки.
     /// </summary>
-    [Required(ErrorMessage = "Укажите телефон")]
-    public string Phone { get; init; } = "";
+    public string? Phone { get; init; }
+
+    /// <summary>
+    /// Идентификатор гостевой заявки
+    /// </summary>
+    public Guid? OrderId { get; init; }
+
+    /// <summary>
+    /// Числовой ID профиля VK для входа
+    /// </summary>
+    public string? VkUserId { get; init; }
 }

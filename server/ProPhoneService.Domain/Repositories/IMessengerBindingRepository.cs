@@ -14,9 +14,14 @@ public interface IMessengerBindingRepository : IRepository<MessengerBinding>
     Task<MessengerBinding?> GetByTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Найти актуальную привязку подтверждённого контакта
+    /// Найти актуальную привязку VK существующего аккаунта по его сохранённому телефону
     /// </summary>
     Task<MessengerBinding?> GetByPhoneAsync(string phone, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Найти до двух актуальных привязок разных аккаунтов для обнаружения неоднозначного VK ID
+    /// </summary>
+    Task<IReadOnlyList<MessengerBinding>> GetByRecipientAsync(string recipientId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Найти актуальную привязку VK аккаунта, принадлежащего клиенту

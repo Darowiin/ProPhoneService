@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import * as auth from '../../services/auth.ts';
 import { isMockMode } from '../../services/api.ts';
-import type { AuthSession } from '../../services/auth.ts';
+import type { AuthSession, VkCodeTarget } from '../../services/auth.ts';
 
 let current = $state<AuthSession | null>(null);
 let restored = $state(false);
@@ -106,14 +106,13 @@ export const session = {
 		current = authSession;
 		persist(authSession);
 	},
-	/** Requests a one-time code for the given phone through VK. */
-	requestCode(phone: string): Promise<void> {
-		auth.rememberPhone(phone);
-		return auth.requestCode(phone);
+	requestCode(target: VkCodeTarget): Promise<void> {
+		return auth.requestCode(target);
 	},
 	/** Exchanges the code for tokens and signs the user in. */
-	async confirm(phone: string, code: string): Promise<AuthSession> {
-		const authSession = await auth.confirm(phone, code);
+	async confirm(target: VkCodeTarget, code: string, phone = ''): Promise<AuthSession> {
+		const authSession = await auth.confirm(target, code, phone);
+		auth.rememberPhone(phone);
 		current = authSession;
 		persist(authSession);
 		return authSession;

@@ -134,7 +134,7 @@
 		if (busy || !validate()) return;
 		busy = true;
 		try {
-			const authSession = await session.confirm(phone, code);
+			const authSession = await session.confirm({ orderId }, code, phone);
 			if (authSession.role === 'Master') {
 				clearStep();
 				goto('/master/orders');
@@ -174,7 +174,7 @@
 			return;
 		}
 		try {
-			await session.requestCode(phone);
+			await session.requestCode({ orderId });
 			startResendTimer();
 		} catch (error) {
 			formError = error instanceof Error ? error.message : 'Не удалось отправить код повторно.';
@@ -188,7 +188,7 @@
 			<Eyebrow>Заявка {orderNumber ? `№${orderNumber}` : 'принята'}</Eyebrow>
 			<h1 class="title">Осталось ввести код</h1>
 			<p class="lead">
-				Мы отправили одноразовый код в VK на <strong>{phone || 'ваш номер'}</strong>.
+				Одноразовый код для этой заявки придёт в диалог с ботом VK.
 				Введите его — заявка активируется, и вы отследите её в личном кабинете.
 			</p>
 
@@ -235,7 +235,7 @@
 				<h2 class="messenger__title">Что в мессенджере</h2>
 				<ol class="messenger__steps">
 					<li>Откройте диалог сообщества «про телефон» в VK.</li>
-					<li>Отправьте любое сообщение боту — это привяжет ваш телефон.</li>
+					<li>Отправьте любое сообщение боту, чтобы связать заявку с вашим профилем VK.</li>
 					<li>Получите код и введите его на этом экране.</li>
 				</ol>
 
@@ -321,10 +321,6 @@
 		font-size: 14px;
 		line-height: 1.6;
 		margin-top: 8px;
-	}
-
-	.lead strong {
-		color: var(--text);
 	}
 
 	.code-group {

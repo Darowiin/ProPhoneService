@@ -90,9 +90,7 @@ namespace ProPhoneService.Infrastructure.EfCore.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BindingId");
-
-                    b.HasIndex("Phone")
+                    b.HasIndex("BindingId")
                         .IsUnique();
 
                     b.ToTable("auth_code");
@@ -210,6 +208,8 @@ namespace ProPhoneService.Infrastructure.EfCore.Migrations
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
+
+                    b.HasIndex("Channel", "RecipientId");
 
                     b.HasIndex("Phone", "LinkedAt");
 

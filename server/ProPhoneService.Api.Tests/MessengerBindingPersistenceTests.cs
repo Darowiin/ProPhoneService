@@ -37,7 +37,7 @@ public class MessengerBindingPersistenceTests
     }
 
     [PostgresFact]
-    public async Task NewGuestOrder_CannotReplaceExistingRecipientForSamePhone()
+    public async Task GuestOrdersWithSameContactPhone_KeepSeparateVkRecipients()
     {
         await using var database = await Database.CreateAsync();
         await database.SeedAsync("first");
@@ -50,8 +50,10 @@ public class MessengerBindingPersistenceTests
 
         var result = await secondRepository.TryBindAsync("second", MessengerChannel.Vk, "99", TimeProvider.System.GetUtcNow().UtcDateTime);
 
-        Assert.False(result);
-        Assert.Equal("42", (await secondRepository.GetByPhoneAsync("+79001234567"))!.RecipientId);
+        Assert.True(result);
+        Assert.Equal("42", (await secondRepository.GetByTokenHashAsync("first"))!.RecipientId);
+        Assert.Equal("99", (await secondRepository.GetByTokenHashAsync("second"))!.RecipientId);
+        Assert.Null(await secondRepository.GetByPhoneAsync("+79001234567"));
     }
 
     [PostgresFact]
