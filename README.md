@@ -387,7 +387,7 @@ GitHub Actions выполняет восстановление зависимо�
 bash deploy/start-stand.sh
 ```
 
-Понадобятся Docker Compose v2, nginx, rsync, curl и Node.js 22.12+ с npm. Скрипт выбирает Node 22 через nvm, если nvm установлен. Настройки API и PostgreSQL хранятся в локальном `.env` в корне проекта. Перед первым запуском освободите порт 4173, если на нём работает `npm run preview`.
+Понадобятся Docker Compose v2, nginx, rsync, curl и Node.js 22.12+ с npm. Скрипт выбирает Node 22 через nvm, если nvm установлен. Настройки API и PostgreSQL хранятся в локальном `.env` в корне проекта. Перед запуском nginx скрипт автоматически останавливает прежний процесс Node.js из каталога `client` на порту 4173 и ждёт освобождения порта до 10 секунд. Если порт занят сторонним процессом, скрипт сообщит его имя и PID.
 
 Скрипт собирает сайт на хосте, запускает PostgreSQL и API в фоне, публикует статику в `/var/www/prophone/client/build` и проверяет сайт и `/api/services`. Конфигурацию `/etc/nginx/conf.d/prophone-stand.conf` и `/etc/nginx/proxy-prophone.conf` скрипт обновляет из `deploy/`. Для повторного запуска после обновления кода используйте ту же команду.
 

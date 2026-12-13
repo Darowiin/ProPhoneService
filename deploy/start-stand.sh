@@ -6,10 +6,42 @@ site=/etc/nginx/conf.d/prophone-stand.conf
 proxy=/etc/nginx/proxy-prophone.conf
 webroot=/var/www/prophone/client/build
 
-if [[ ! -f "$site" && -n $(ss -H -ltn 'sport = :4173') ]]; then
-    echo 'Порт 4173 занят. Перед первым запуском остановите прежний сервер фронтенда.' >&2
-    exit 1
-fi
+release_frontend_port() {
+    local listeners pid name attempt
+    local -a targets=()
+    listeners=$(sudo ss -H -ltnp 'sport = :4173')
+    [[ -n "$listeners" ]] || return 0
+
+    while read -r pid; do
+        name=$(sudo cat "/proc/$pid/comm")
+        if [[ "$name" == nginx ]]; then
+            continue
+        fi
+
+        if [[ "$name" != node || $(sudo readlink -f "/proc/$pid/cwd") != "$(realpath client)" ]]; then
+            echo "Порт 4173 занят сторонним процессом $name (PID $pid). Запуск прерван." >&2
+            return 1
+        fi
+        targets+=("$pid")
+    done < <(grep -oE 'pid=[0-9]+' <<< "$listeners" | cut -d= -f2 | sort -u)
+
+    if (( ${#targets[@]} == 0 )); then
+        [[ "$listeners" == *'"nginx"'* ]] && return 0
+        echo 'Не удалось определить владельца порта 4173.' >&2
+        return 1
+    fi
+
+    echo "Останавливаю прежний фронтенд на порту 4173 (PID ${targets[*]})"
+    sudo kill -TERM -- "${targets[@]}"
+    for attempt in {1..50}; do
+        listeners=$(ss -H -ltn 'sport = :4173')
+        [[ -z "$listeners" ]] && return 0
+        sleep 0.2
+    done
+
+    echo 'Порт 4173 не освободился за 10 секунд.' >&2
+    return 1
+}
 
 if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then
     source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" --no-use
@@ -53,6 +85,7 @@ sudo install -m 644 deploy/nginx-prophone.conf "$site"
 sudo nginx -t
 sudo install -d -m 755 "$webroot"
 sudo rsync -rlt --delay-updates --chmod=D755,F644 client/build/ "$webroot/"
+release_frontend_port
 sudo systemctl enable --now nginx
 sudo systemctl reload nginx
 trap - ERR
