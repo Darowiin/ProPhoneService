@@ -1,4 +1,5 @@
 <script lang="ts">
+	import OrderCodeInput from '#lib/components/OrderCodeInput.svelte';
 	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
@@ -66,7 +67,7 @@
 	let vkCode = $state('');
 	let vkBusy = $state(false);
 	let vkError = $state('');
-	let vkInputs: HTMLInputElement[] = $state([]);
+	let codeInput = $state<OrderCodeInput>();
 	let vkResendAfter = $state(60);
 	let vkResendTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -299,21 +300,6 @@
 		window.open(vkLink.url, '_blank', 'noopener');
 	}
 
-	function onVkCodeInput(event: Event, index: number): void {
-		const input = event.currentTarget as HTMLInputElement;
-		const clean = input.value.replace(/\D/g, '').slice(-1);
-		input.value = clean;
-		vkCode = vkCode.slice(0, index) + clean + vkCode.slice(index + 1);
-		if (clean && index < 5) vkInputs[index + 1]?.focus();
-	}
-
-	function onVkKeyDown(event: KeyboardEvent, index: number): void {
-		if (event.key === 'Backspace' && !(event.currentTarget as HTMLInputElement).value) {
-			vkCode = vkCode.slice(0, index) + vkCode.slice(index + 1);
-			vkInputs[index - 1]?.focus();
-		}
-	}
-
 	function startVkResendTimer(): void {
 		vkResendAfter = 60;
 		if (vkResendTimerId) clearInterval(vkResendTimerId);
@@ -345,9 +331,8 @@
 				`/request/success?id=${encodeURIComponent(vkOrderId)}&number=${encodeURIComponent(vkOrderNumber)}`
 			);
 		} catch (error) {
+			codeInput?.reset();
 			vkError = error instanceof Error ? error.message : 'Неверный код. Попробуйте ещё раз.';
-			vkCode = '';
-			vkInputs[0]?.focus();
 		} finally {
 			vkBusy = false;
 		}
@@ -368,6 +353,12 @@
 	}
 
 	async function submit(): Promise<void> {
+		if (contactChannel === 'vk') {
+			if (vkPhase === 'awaiting') await confirmVk();
+			else if (vkPhase === 'idle') await connectVk();
+			return;
+		}
+
 		for (const field of ['name', 'device', 'services', 'contact', 'visit']) touched[field] = true;
 		if (!formValid || submitting) return;
 
@@ -674,20 +665,8 @@
 						{/if}
 					</div>
 
-					<div class="code-group vk-panel__code" aria-label="Код из 6 цифр">
-						{#each ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'] as c, i (c)}
-							<input
-								class="code-input"
-								type="text"
-								inputmode="numeric"
-								maxlength="1"
-								autocomplete="one-time-code"
-								aria-label={"Цифра " + (i + 1)}
-								oninput={(e) => onVkCodeInput(e, i)}
-								onkeydown={(e) => onVkKeyDown(e, i)}
-								bind:this={vkInputs[i]}
-							/>
-						{/each}
+					<div class="vk-panel__code">
+						<OrderCodeInput bind:this={codeInput} onedit={(value) => { vkCode = value; vkError = ''; }} />
 					</div>
 
 					{#if vkError}
@@ -1240,6 +1219,12 @@
 	.vk-panel__open:disabled,
 	.vk-panel__open--expired {
 		opacity: 0.6;
+	}
+
+	.form-error {
+		margin-block: 12px;
+		color: var(--danger);
+		font-size: 14px;
 	}
 
 	.vk-panel__code {

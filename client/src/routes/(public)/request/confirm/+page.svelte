@@ -1,4 +1,5 @@
 <script lang="ts">
+	import OrderCodeInput from '#lib/components/OrderCodeInput.svelte';
 	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -51,17 +52,7 @@
 	let busy = $state(false);
 	let formError = $state('');
 	let resendAfter = $state(60);
-	let inputs: HTMLInputElement[] = $state([]);
-
-	/** Svelte action: keeps the six code inputs addressable by index. */
-	function updateRef(el: HTMLInputElement, index: number) {
-		inputs[index] = el;
-		return {
-			destroy() {
-				inputs[index] = undefined as unknown as HTMLInputElement;
-			}
-		};
-	}
+	let codeInput = $state<OrderCodeInput>();
 
 	let resendTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -78,21 +69,6 @@
 	}
 
 	startResendTimer();
-
-	function onCodeInput(event: Event, index: number): void {
-		const input = event.currentTarget as HTMLInputElement;
-		const clean = input.value.replace(/\D/g, '').slice(-1);
-		input.value = clean;
-		code = code.slice(0, index) + clean + code.slice(index + 1);
-		if (clean && index < 5) inputs[index + 1]?.focus();
-	}
-
-	function onKeyDown(event: KeyboardEvent, index: number): void {
-		if (event.key === 'Backspace' && !(event.currentTarget as HTMLInputElement).value) {
-			code = code.slice(0, index) + code.slice(index + 1);
-			inputs[index - 1]?.focus();
-		}
-	}
 
 	// Дедлайн — серверный expiresAtUtc ссылки привязки (не локальный старт):
 	// после перезагрузки отсчёт не начинается заново. Тикает интервал,
@@ -160,9 +136,8 @@
 			// Заявка активирована: ведём в ЛК с номером и тайм-лайном.
 			goto(`/request/success?id=${encodeURIComponent(orderId)}&number=${encodeURIComponent(orderNumber)}`);
 		} catch (error) {
+			codeInput?.reset();
 			formError = error instanceof Error ? error.message : 'Неверный код. Попробуйте ещё раз.';
-			code = '';
-			inputs[0]?.focus();
 		} finally {
 			busy = false;
 		}
@@ -193,20 +168,8 @@
 				Введите его — заявка активируется, и вы отследите её в личном кабинете.
 			</p>
 
-			<div class="code-group" aria-label="Код из 6 цифр">
-				{#each ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as c, i (c)}
-					<input
-						class="code-input"
-						type="text"
-						inputmode="numeric"
-						maxlength="1"
-						autocomplete="one-time-code"
-						aria-label={"Цифра " + (i + 1)}
-						oninput={(e) => onCodeInput(e, i)}
-						onkeydown={(e) => onKeyDown(e, i)}
-						use:updateRef={i}
-					/>
-				{/each}
+			<div class="confirm-code">
+				<OrderCodeInput bind:this={codeInput} onedit={(value) => { code = value; formError = ''; }} />
 			</div>
 
 			{#if formError}
@@ -319,7 +282,7 @@
 		margin-top: 8px;
 	}
 
-	.code-group {
+	.confirm-code {
 		margin-top: 26px;
 	}
 

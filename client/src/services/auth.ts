@@ -56,6 +56,17 @@ export function rememberPhone(phone: string): void {
 
 export type VkCodeTarget = { orderId: string } | { vkUserId: string } | { phone: string };
 
+async function postCode<T>(path: string, body: VkCodeTarget & { code?: string; replaceRecoveryCode?: boolean }): Promise<T> {
+	try {
+		return await request<T>(path, { method: 'POST', body: JSON.stringify(body) });
+	} catch (error) {
+		if ('orderId' in body && error instanceof ApiError && error.fieldErrors.Phone?.length) {
+			throw new ApiError('Сервер пока не поддерживает подтверждение по номеру заявки. Обратитесь в мастерскую.', error.status);
+		}
+		throw error;
+	}
+}
+
 export async function requestCode(target: VkCodeTarget): Promise<void> {
 	if (isMockMode) {
 		// Имитация отправки только в мок-режиме; реальный API отдаёт ошибки
@@ -64,7 +75,7 @@ export async function requestCode(target: VkCodeTarget): Promise<void> {
 		await delay(300);
 		return;
 	}
-	await request<void>('/auth/request-code', { method: 'POST', body: JSON.stringify(target) });
+	await postCode<void>('/auth/request-code', target);
 }
 
 export async function confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession & { recoveryCode?: string }> {
@@ -78,14 +89,14 @@ export async function confirm(target: VkCodeTarget, code: string, phone = '', re
 			accessTokenExpiresAtUtc: new Date(Date.now() + 15 * 60_000).toISOString()
 		};
 	}
-	const res = await request<{
+	const res = await postCode<{
 		accountId: string;
 		clientId: string;
 		role: AccountRole;
 		accessToken: string;
 		accessTokenExpiresAtUtc: string;
 		recoveryCode?: string;
-	}>('/auth/confirm', { method: 'POST', body: JSON.stringify({ ...target, code, replaceRecoveryCode }) });
+	}>('/auth/confirm', { ...target, code, replaceRecoveryCode });
 
 	return {
 		phone,
