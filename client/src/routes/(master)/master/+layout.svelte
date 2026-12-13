@@ -26,14 +26,14 @@
 
 	const navItems = [
 		{ id: 'orders', label: 'Заявки', href: '/master/orders' },
-		{ id: 'clients', label: 'Клиенты', href: null },
+		{ id: 'clients', label: 'Клиенты', href: '/master/clients' },
 		{ id: 'price', label: 'Прайс-лист', href: '/master/services' },
 		{ id: 'reports', label: 'Отчёты', href: '/master/stats' }
 	];
 
 	// Breadcrumb follows the active section: the orders entry is the fallback.
 	const currentSectionLabel = $derived(
-		navItems.filter((item) => item.href !== null).find((item) => item.href && page.url.pathname.startsWith(item.href))?.label ?? 'Заявки'
+		navItems.find((item) => page.url.pathname.startsWith(item.href))?.label ?? 'Заявки'
 	);
 
 	const ordersCount = 12;
@@ -50,26 +50,16 @@
 
 		<nav class="sidebar__nav" aria-label="Разделы кабинета">
 			{#each navItems as item (item.id)}
-				{#if item.href}
-					<a
-						class="sidebar__item"
-						class:sidebar__item--active={page.url.pathname.startsWith(item.href)}
-						href={item.href}
-					>
-						{item.label}
-						{#if item.id === 'orders'}
-							<span class="sidebar__count">{ordersCount}</span>
-						{/if}
-					</a>
-				{:else}
-					<button
-						class="sidebar__item"
-						type="button"
-						onclick={() => showToast('Раздел в разработке')}
-					>
-						{item.label}
-					</button>
-				{/if}
+				<a
+					class="sidebar__item"
+					class:sidebar__item--active={page.url.pathname.startsWith(item.href)}
+					href={item.href}
+				>
+					{item.label}
+					{#if item.id === 'orders'}
+						<span class="sidebar__count">{ordersCount}</span>
+					{/if}
+				</a>
 			{/each}
 		</nav>
 

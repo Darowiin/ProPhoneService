@@ -576,6 +576,35 @@ export interface MasterStatsDto {
 	completedCount: number;
 }
 
+export interface MasterClientsPage {
+	items: {
+		id: string;
+		name: string;
+		phone: string | null;
+		orderCount: number;
+		lastOrderAt: string | null;
+	}[];
+	total: number;
+	pageSize: number;
+}
+
+export async function fetchMasterClients(search: string, page: number, signal: AbortSignal): Promise<MasterClientsPage> {
+	if (isMockMode) {
+		const { user, orders } = accountMock;
+		const digits = search.replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7');
+		const matches = user.name.toLowerCase().includes(search.toLowerCase())
+			|| (digits && user.phone.replace(/\D/g, '').includes(digits));
+		const items = matches && page === 1
+			? [{ ...user, orderCount: orders.length, lastOrderAt: orders[0]?.createdAt ?? null }]
+			: [];
+		return { items, total: matches ? 1 : 0, pageSize: apiPageSize };
+	}
+
+	const params = new URLSearchParams({ page: String(page) });
+	if (search) params.set('search', search);
+	return request('/master/clients?' + params, { signal });
+}
+
 export async function fetchMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
 	if (isMockMode) return mockMasterStats(period);
 	try {

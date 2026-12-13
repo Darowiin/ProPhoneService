@@ -262,6 +262,7 @@ Content-Type: application/json
 | `GET` | `/api/me/orders/{id}` | Аккаунт | Собственная заявка |
 | `POST` | `/api/messengers/me/link` | Аккаунт | Ссылка VK для текущего аккаунта |
 | `GET` | `/api/master/stats` | `Master` | Статистика выдачи устройств |
+| `GET` | `/api/master/clients` | `Master` | Клиенты по алфавиту, поиск по имени или телефону (`search`) |
 
 Списки заявок принимают `status` и `page` (нумерация с 1). `/api/orders` дополнительно принимает `visitFrom` и `visitTo`. Для статистики доступен параметр `period`: `Month` (по умолчанию), `Quarter` или `All`.
 
