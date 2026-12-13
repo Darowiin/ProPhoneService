@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using ProPhoneService.Domain.Model;
+using ProPhoneService.Domain.Shared.Enum;
 using static ProPhoneService.Api.Tests.MessengerBindingPersistenceTests;
 
 namespace ProPhoneService.Api.Tests;
@@ -10,6 +12,37 @@ namespace ProPhoneService.Api.Tests;
 /// </summary>
 public class InitialMigrationPersistenceTests
 {
+    [PostgresFact]
+    public async Task BackfillClientPhones_OnlyAssignsUnambiguousAvailableNumbers()
+    {
+        await using var database = await Database.CreateAsync(migrate: false);
+        await using var db = database.Context();
+        await db.GetService<IMigrator>().MigrateAsync("20261210173700_AddAccountRecovery");
+
+        void AddClient(string recipient, string phone, string? saved = null)
+        {
+            var client = new Client { Id = Guid.NewGuid(), Name = recipient, Phone = saved };
+            var account = new Account { Id = Guid.NewGuid(), ClientId = client.Id };
+            db.AddRange(client, account, new MessengerBinding
+            {
+                Id = Guid.NewGuid(), AccountId = account.Id, Channel = MessengerChannel.Vk,
+                RecipientId = recipient, Phone = phone, TokenHash = recipient, LinkedAt = DateTime.UtcNow,
+            });
+        }
+
+        AddClient("1", "+79000000001");
+        AddClient("2", "+79000000002");
+        AddClient("3", "+79000000002");
+        AddClient("4", "+79000000004", "+79000000005");
+        AddClient("5", "+79000000005");
+        await db.SaveChangesAsync();
+
+        await db.Database.MigrateAsync();
+
+        var phones = await db.Set<Client>().OrderBy(c => c.Name).Select(c => c.Phone).ToArrayAsync();
+        Assert.Equal(new string?[] { "+79000000001", null, null, "+79000000005", null }, phones);
+    }
+
     [PostgresFact]
     public async Task Migrations_CreateCurrentSchemaAndCanBeRolledBackAndReapplied()
     {

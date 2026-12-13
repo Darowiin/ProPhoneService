@@ -444,7 +444,7 @@ public class VkPhoneAuthenticationPersistenceTests
     }
 
     [PostgresFact]
-    public async Task LoginThroughAccountBinding_DoesNotReserveContactPhone()
+    public async Task Registration_SavesAvailablePhoneAndAllowsRepeatLoginThroughVk()
     {
         await using var database = await Database.CreateAsync();
         await using var db = database.Context();
@@ -454,16 +454,16 @@ public class VkPhoneAuthenticationPersistenceTests
         var firstCode = await db.Set<AuthCode>().SingleAsync();
         var first = await flow.Auth.ConfirmAsync(null, firstCode.Code, orderId: order.Id);
         var client = await db.Set<Client>().SingleAsync();
+        db.ChangeTracker.Clear();
         var byPhone = await flow.Auth.RequestCodeAsync(Phone);
-        await flow.Auth.RequestCodeAsync(null, vkUserId: "42");
+        Assert.Equal(204, byPhone.StatusCode);
         var nextCode = await db.Set<AuthCode>().SingleAsync();
 
-        var result = await flow.Auth.ConfirmAsync(null, nextCode.Code, vkUserId: "42");
+        var result = await flow.Auth.ConfirmAsync(Phone, nextCode.Code);
 
         Assert.Equal(200, result.StatusCode);
         Assert.Equal(first.Tokens!.AccountId, result.Tokens!.AccountId);
-        Assert.Equal(400, byPhone.StatusCode);
-        Assert.Null(client.Phone);
+        Assert.Equal(Phone, client.Phone);
         Assert.Equal(Phone, order.ContactPhone);
         Assert.Equal("Исходное имя", client.Name);
         Assert.Single(await db.Set<Client>().ToListAsync());

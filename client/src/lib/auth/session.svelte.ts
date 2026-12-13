@@ -5,6 +5,14 @@ import type { AuthSession, VkCodeTarget } from '../../services/auth.ts';
 
 let current = $state<AuthSession | null>(null);
 let recoveryCode = $state<string | null>(null);
+let finishRecoveryPrompt: (() => void) | undefined;
+
+function dismissRecoveryCode() {
+	recoveryCode = null;
+	finishRecoveryPrompt?.();
+	finishRecoveryPrompt = undefined;
+}
+
 let restored = $state(false);
 
 const STORAGE_KEY = 'pps-auth';
@@ -92,7 +100,7 @@ async function restoreOnce(): Promise<void> {
 
 export const session = {
 	get recoveryCode() { return recoveryCode; },
-	dismissRecoveryCode() { recoveryCode = null; },
+	dismissRecoveryCode,
 	/** Signed-in user, or null. Reactive. */
 	get user(): AuthSession | null {
 		return current;
@@ -115,10 +123,17 @@ export const session = {
 	/** Exchanges the code for tokens and signs the user in. */
 	async confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession> {
 		const { recoveryCode: issued, ...authSession } = await auth.confirm(target, code, phone, replaceRecoveryCode);
-		recoveryCode = issued ?? null;
 		auth.rememberPhone(phone);
 		current = authSession;
 		persist(authSession);
+
+		if (issued) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			finishRecoveryPrompt = resolve;
+			recoveryCode = issued;
+			await promise;
+		}
+
 		return authSession;
 	},
 	async logout(): Promise<void> {
@@ -135,7 +150,7 @@ export function initSession(): void {
 
 /** Clears the local session (e.g. on a failed refresh after 401). */
 export function dropSession(): void {
-	recoveryCode = null;
+	dismissRecoveryCode();
 	current = null;
 	persist(null);
 }

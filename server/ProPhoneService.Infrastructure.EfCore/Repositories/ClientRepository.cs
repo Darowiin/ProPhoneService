@@ -15,4 +15,8 @@ public class ClientRepository(ProPhoneServiceDbContext context) : EfRepository<C
         return Set.FirstOrDefaultAsync(x => x.Phone == phone, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task LockPhoneAsync(string phone, CancellationToken cancellationToken = default) =>
+        Context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({phone}, 2))", cancellationToken);
 }

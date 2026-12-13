@@ -10,7 +10,10 @@ public interface IClientRepository : IRepository<Client>
     /// <summary>
     /// Найти клиента по телефону или <c>null</c>, если не найден
     /// </summary>
-    /// <remarks>Используется при создании заявки (найти-или-создать) и будет переиспользован для логина по телефону</remarks>
     Task<Client?> GetByPhoneAsync(string phone, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Заблокировать номер до завершения транзакции регистрации клиента
+    /// </summary>
+    Task LockPhoneAsync(string phone, CancellationToken cancellationToken = default);
 }

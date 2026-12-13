@@ -433,7 +433,7 @@ public class AuthEndpointTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
         Assert.Equal("Иван", Assert.Single(store.AddedClients).Name);
-        Assert.Null(store.AddedClients[0].Phone);
+        Assert.Equal(Phone, store.AddedClients[0].Phone);
         Assert.Equal(Phone, pending.ContactPhone);
         Assert.Equal(auth!.ClientId, pending.ClientId);
         Assert.Equal(RepairStatus.Created, pending.Status);

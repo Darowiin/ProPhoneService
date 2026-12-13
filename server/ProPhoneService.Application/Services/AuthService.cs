@@ -269,8 +269,16 @@ public class AuthService(
 
         if (client is null)
         {
-            // Контактный номер остаётся в заявке. VK подтверждает только личность получателя VK.
-            client = new Client { Id = Guid.NewGuid(), Name = pending?.ContactName ?? binding.Phone };
+            await clientRepository.LockPhoneAsync(binding.Phone, ct);
+            var existingClient = await clientRepository.GetByPhoneAsync(binding.Phone, ct);
+
+            client = new Client
+            {
+                Id = Guid.NewGuid(),
+                Name = pending?.ContactName ?? binding.Phone,
+                Phone = existingClient is null ? binding.Phone : null,
+            };
+
             await clientRepository.AddAsync(client, ct);
         }
         else if (string.IsNullOrWhiteSpace(client.Name) && !string.IsNullOrWhiteSpace(pending?.ContactName))

@@ -574,7 +574,7 @@
 					id="description"
 					class="input input--area"
 					rows="3"
-					placeholder="Телеграфным стилем: что случилось, состояние устройства"
+					placeholder="Что случилось, состояние устройства"
 					maxlength="2000"
 					bind:value={problemDescription}
 				></textarea>
