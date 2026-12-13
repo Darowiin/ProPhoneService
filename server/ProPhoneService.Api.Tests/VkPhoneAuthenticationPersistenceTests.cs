@@ -145,7 +145,12 @@ public class VkPhoneAuthenticationPersistenceTests
         using var factory = ProgramStartupTests.Factory("Development", host =>
         {
             host.UseSetting("ConnectionStrings:Default", db.Database.GetConnectionString());
-            host.ConfigureTestServices(services => services.AddSingleton(flow.Notifier()));
+            host.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(flow.Notifier());
+                services.AddHttpClient("VkNotifier").ConfigurePrimaryHttpMessageHandler(
+                    () => new MessengerDeliveryTests.Handler("""{"response":[{"id":77}]}"""));
+            });
         });
         using var http = factory.CreateClient();
         var response = await http.PostAsJsonAsync("/api/auth/confirm", new
@@ -156,13 +161,24 @@ public class VkPhoneAuthenticationPersistenceTests
         var login = (await response.Content.ReadFromJsonAsync<JsonElement>());
         var recoveryCode = login.GetProperty("recoveryCode").GetString();
         http.WithToken(login.GetProperty("accessToken").GetString()!);
-        var request = new { recoveryCode, vkUserId = "77" };
+        var request = new { recoveryCode, vkUserId = "https://vk.com/username" };
         Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync("/api/auth/recovery/request", request)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/me")).StatusCode);
         var confirmation = new { recoveryCode, request.vkUserId, code = Regex.Match(flow.Messages.Last(), @"\b[0-9]{6}\b").Value };
         Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync("/api/auth/recovery/confirm", confirmation)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/api/auth/refresh", null)).StatusCode);
+
+        http.DefaultRequestHeaders.Authorization = null;
+        var target = new { vkUserId = "@username" };
+        var sent = await http.PostAsJsonAsync("/api/auth/request-code", target);
+        Assert.Equal(HttpStatusCode.NoContent, sent.StatusCode);
+
+        var signIn = new { vkUserId = "vk.ru/username", code = Regex.Match(flow.Messages.Last(), @"\b[0-9]{6}\b").Value };
+        var restored = await http.PostAsJsonAsync("/api/auth/confirm", signIn);
+        restored.EnsureSuccessStatusCode();
+        var session = await restored.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(login.GetProperty("accountId").GetGuid(), session.GetProperty("accountId").GetGuid());
     }
 
     [PostgresFact]

@@ -1,3 +1,4 @@
+using ProPhoneService.Infrastructure.EfCore.Notifications;
 using Microsoft.AspNetCore.Mvc;
 using ProPhoneService.Application.Contracts;
 using ProPhoneService.Application.Services;
@@ -12,7 +13,7 @@ namespace ProPhoneService.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class AuthController(AuthService authService, AuthOptions authOptions) : ControllerBase
+public class AuthController(AuthService authService, AuthOptions authOptions, VkProfileResolver profiles) : ControllerBase
 {
     /// <summary>
     /// Запросить одноразовый код через VK
@@ -26,7 +27,11 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
         [FromBody] RequestCodeRequest request,
         CancellationToken cancellationToken = default)
     {
-        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken, request.OrderId, request.VkUserId);
+        var vkUserId = await profiles.ResolveAsync(request.VkUserId, cancellationToken);
+        if (request.VkUserId is not null && vkUserId is null)
+            return Problem(statusCode: 400, detail: "Проверьте VK ID, короткое имя или ссылку на профиль.");
+
+        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken, request.OrderId, vkUserId);
 
         return MapOutcome(outcome);
     }
@@ -46,7 +51,11 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
     {
         try
         {
-            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, request.VkUserId, request.ReplaceRecoveryCode);
+            var vkUserId = await profiles.ResolveAsync(request.VkUserId, cancellationToken);
+            if (request.VkUserId is not null && vkUserId is null)
+                return Problem(statusCode: 400, detail: "Проверьте VK ID, короткое имя или ссылку на профиль.");
+
+            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, vkUserId, request.ReplaceRecoveryCode);
             return HandleSession(outcome);
         }
         catch (ConcurrencyConflictException)

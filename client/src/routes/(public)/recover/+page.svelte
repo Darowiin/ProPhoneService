@@ -41,11 +41,11 @@
 	{:else}
 		<form onsubmit={(event) => { event.preventDefault(); if (step !== 'done') void submit(step); }}>
 			{#if step === 'request'}
-				<p>Откройте чат сообщества с нового VK и отправьте <strong>id</strong>. Бот сообщит ваш числовой VK ID.</p>
+				<p>Разрешите сообщения сообщества в новом профиле VK, чтобы получить код.</p>
 				<label>Резервный код<input type="password" maxlength="64" required autocomplete="off" bind:value={recoveryCode} /></label>
-				<label>ID нового VK<input inputmode="numeric" pattern={'[1-9][0-9]{0,18}'} maxlength="19" required bind:value={vkUserId} /></label>
+				<label>Новый профиль VK - ID, короткое имя или ссылка<input placeholder="https://vk.com/username" autocapitalize="none" spellcheck="false" maxlength="512" disabled={busy} required bind:value={vkUserId} /></label>
 			{:else}
-				<p>Введите шестизначный код из сообщения в VK с ID {vkUserId}, чтобы перенести кабинет.</p>
+				<p>Введите шестизначный код из сообщения в новом профиле VK, чтобы перенести кабинет.</p>
 				<label>Код подтверждения<input inputmode="numeric" pattern={'[0-9]{6}'} maxlength="6" required autocomplete="one-time-code" bind:value={code} /></label>
 			{/if}
 			{#if error}<p role="alert">{error}</p>{/if}

@@ -54,7 +54,8 @@ public static class ServiceCollectionExtensions
         {
             client.BaseAddress = new Uri("https://api.vk.com/method/");
             client.Timeout = TimeSpan.FromSeconds(15);
-        }).RemoveAllLoggers();
+        }).RemoveAllLoggers()
+            .AddTypedClient<VkProfileResolver>();
 
         services.AddHttpClient("VkLongPoll", client =>
         {

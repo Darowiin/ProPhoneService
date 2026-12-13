@@ -15,9 +15,9 @@ public class RecoveryRequest
     public string RecoveryCode { get; init; } = "";
 
     /// <summary>
-    /// Числовой идентификатор нового профиля VK
+    /// ID, короткое имя или ссылка на новый профиль VK
     /// </summary>
     [Required]
-    [StringLength(19)]
+    [StringLength(512)]
     public string VkUserId { get; init; } = "";
 }

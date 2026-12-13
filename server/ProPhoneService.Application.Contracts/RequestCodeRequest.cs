@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace ProPhoneService.Application.Contracts;
 
 /// <summary>
@@ -16,7 +18,8 @@ public record RequestCodeRequest
     public Guid? OrderId { get; init; }
 
     /// <summary>
-    /// Числовой ID профиля VK для входа
+    /// ID, короткое имя или ссылка на профиль VK
     /// </summary>
+    [StringLength(512)]
     public string? VkUserId { get; init; }
 }

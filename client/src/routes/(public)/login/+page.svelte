@@ -54,8 +54,8 @@
 
 	function validateIdentifier(): boolean {
 		formError = '';
-		if (!isPhone(identifier) && !/^[1-9]\d{0,18}$/.test(identifier.trim())) {
-			formError = 'Укажите числовой VK ID или сохранённый телефон в формате +7XXXXXXXXXX.';
+		if (!identifier.trim() || (identifier.trim().startsWith('+') && !isPhone(identifier))) {
+			formError = 'Введите телефон в формате +7XXXXXXXXXX, VK ID, короткое имя или ссылку на профиль.';
 			return false;
 		}
 		return true;
@@ -138,13 +138,16 @@
 				<p class="form-note">Пароль не нужен — отправим вам код.</p>
 
 				<div class="field">
-					<label class="label" for="vk-id">VK ID или сохранённый телефон</label>
+					<label class="label" for="vk-id">Телефон, VK ID, короткое имя или ссылка на профиль</label>
 					<input
 						id="vk-id"
 						class="input"
 						class:input--error={formError.includes('VK ID')}
-						inputmode="tel"
-						maxlength="19"
+						placeholder="+79001234567 или https://vk.com/username"
+						autocapitalize="none"
+						spellcheck="false"
+						maxlength="512"
+						disabled={busy}
 						bind:value={identifier}
 						onkeydown={(e) => e.key === 'Enter' && sendCode()}
 					/>
@@ -168,8 +171,7 @@
 					{#if isMockMode}
 						Демо-режим: код вернём прямо в уведомлении — бэкенд не поднят.
 					{:else}
-						Чтобы узнать свой VK ID, отправьте <strong>id</strong> в чат сообщества
-						«про телефон» в VK.
+						Можно ввести короткое имя с @ или вставить ссылку на свой профиль из VK.
 					{/if}
 				</p>
 				<p class="hint">
