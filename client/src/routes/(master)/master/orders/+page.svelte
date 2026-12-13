@@ -3,7 +3,7 @@
 	import { showToast } from '#lib/components/toast.svelte.ts';
 	import { workshop } from '../../../../mocks/db.ts';
 	import {
-		fetchOrders,
+		fetchOrderPages,
 		deriveMasterStats,
 		isMockMode,
 		changeOrderStatus,
@@ -62,42 +62,44 @@
 	const safePage = $derived(Math.min(page, totalPages));
 	const pageOrders = $derived(filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE));
 
-	const chips = $derived<{ id: StatusFilter; label: string; count: number }[]>([
+	const chips = $derived<{ id: StatusFilter; label: string; count: number | string }[]>([
 		{ id: 'all', label: 'Все', count: orders.length },
-		{ id: 'Created', label: 'Принята', count: stats?.statusCounts.Created ?? 0 },
-		{ id: 'InProgress', label: 'В ремонте', count: stats?.statusCounts.InProgress ?? 0 },
-		{ id: 'Ready', label: 'Готов к выдаче', count: stats?.statusCounts.Ready ?? 0 }
+		{ id: 'Created', label: 'Принята', count: stats?.statusCounts.Created ?? '…' },
+		{ id: 'InProgress', label: 'В ремонте', count: stats?.statusCounts.InProgress ?? '…' },
+		{ id: 'Ready', label: 'Готов к выдаче', count: stats?.statusCounts.Ready ?? '…' }
 	]);
 
 	// ── Date filter (sprint-2 card 15) ─────────────────────────────────────
 	let dateFrom = $state('');
 	let dateTo = $state('');
 
-	$effect(() => {
-		const from = dateFrom || undefined;
-		const to = dateTo || undefined;
-		let cancelled = false;
+	async function loadOrders(from: string, to: string, signal: AbortSignal) {
+		try {
+			for await (const batch of fetchOrderPages({ from, to }, signal)) {
+				if (signal.aborted) return;
+				orders.push(...batch);
+			}
 
+			if (!signal.aborted) stats = deriveMasterStats(orders, !isMockMode);
+		} catch {
+			if (signal.aborted) return;
+			loadError = true;
+			showToast('Не удалось загрузить все заявки. Обновите страницу.', 'error');
+		} finally {
+			if (!signal.aborted) loading = false;
+		}
+	}
+
+	$effect(() => {
+		const controller = new AbortController();
 		page = 1;
+		orders = [];
+		stats = null;
 		loadError = false;
 		loading = true;
 
-		fetchOrders({ from, to })
-			.then((list) => {
-				if (cancelled) return;
-				orders = list;
-				stats = deriveMasterStats(list, !isMockMode);
-			})
-			.catch(() => {
-				if (cancelled) return;
-				loadError = true;
-				showToast('Не удалось загрузить заявки. Попробуйте обновить страницу.', 'error');
-			})
-			.finally(() => {
-				if (!cancelled) loading = false;
-			});
-
-		return () => { cancelled = true; };
+		void loadOrders(dateFrom, dateTo, controller.signal);
+		return () => controller.abort();
 	});
 
 	// Client-side double-filter: exact today even before backend card 7 ships;
@@ -269,12 +271,13 @@
 
 	<!-- ── Orders list ── -->
 	{#if loading}
-		<p class="state">Загружаем заявки…</p>
+		<p role="status">Загружаем заявки…</p>
 	{:else if loadError}
-		<p class="state state--error">Заявки не загрузились. Обновите страницу.</p>
-	{:else if pageOrders.length === 0}
+		<p class="state state--error">Не удалось загрузить все заявки. Обновите страницу.</p>
+	{/if}
+	{#if pageOrders.length === 0 && !loading && !loadError}
 		<p class="state">{dateFilterActive ? 'Ничего не найдено за выбранный период.' : 'Заявок по фильтру нет.'}</p>
-	{:else}
+	{:else if pageOrders.length > 0}
 		<section class="table" aria-label="Список заявок">
 			<!-- Desktop table -->
 			<div class="table__scroll">

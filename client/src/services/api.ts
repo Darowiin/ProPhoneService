@@ -348,7 +348,13 @@ interface BackendOrderDto {
 	statusTimeline: RepairStatusHistoryDto[];
 }
 
-/** GET /orders/{id} or GET /me/orders/{id} — the list DTO omits these fields. */
+interface MasterOrderListItem extends BackendOrderDto {
+	clientName: string | null;
+	serviceNames: string[];
+	totalPrice: number;
+	problemDescription: string | null;
+}
+
 interface BackendOrderDetailDto extends BackendOrderDto {
 	client: { id: string; name: string; phone: string | null } | null;
 	/** Контакты из формы заявки: клиент ещё не создан, пока заявка не подтверждена. */
@@ -366,16 +372,16 @@ interface BackendCreateOrderResponse {
 	messengerLink: { channel: string; url: string; expiresAtUtc: string } | null;
 }
 
-function asFrontendOrder(order: BackendOrderDto): RepairOrderDto {
+function asFrontendOrder(order: MasterOrderListItem): RepairOrderDto {
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber,
-		clientName: null,
+		clientName: order.clientName ?? null,
 		deviceName: [order.device.manufacturer, order.device.model].filter(Boolean).join(' '),
-		serviceName: null,
-		price: null,
+		serviceName: order.serviceNames?.join(', ') || null,
+		price: order.totalPrice ?? null,
 		priceFrom: false,
-		problem: null,
+		problem: order.problemDescription ?? null,
 		status: order.status,
 		createdAt: order.createdAt,
 		preferredVisitAt: order.preferredVisitAt,
@@ -462,46 +468,26 @@ interface FetchOrdersOptions {
 	to?: string;
 }
 
-export async function fetchOrders(options: FetchOrdersOptions = {}): Promise<RepairOrderDto[]> {
+export async function* fetchOrderPages(options: FetchOrdersOptions, signal: AbortSignal) {
 	if (isMockMode) {
-		await delay();
-		return [...orders];
+		yield [...orders];
+		return;
 	}
 
 	const params = new URLSearchParams();
 	if (options.from) params.set('visitFrom', `${options.from}T00:00:00Z`);
 	if (options.to) params.set('visitTo', `${options.to}T23:59:59Z`);
-	const suffix = params.size > 0 ? `&${params.toString()}` : '';
 
-	const result: RepairOrderDto[] = [];
-	for (let page = 1; ; page++) {
-		const items = await request<BackendOrderDto[]>(`/orders?page=${page}${suffix}`);
-		result.push(...items.map(asFrontendOrder));
-		if (items.length < apiPageSize) break;
+	// Новая заявка может сдвинуть границу страниц во время загрузки.
+	const seen = new Set<string>();
+	for (let page = 1; !signal.aborted; page++) {
+		params.set('page', String(page));
+		const items = await request<MasterOrderListItem[]>('/orders?' + params, { signal });
+		const batch = items.filter((order) => !seen.has(order.id));
+		for (const order of batch) seen.add(order.id);
+		yield batch.map(asFrontendOrder);
+		if (items.length < apiPageSize) return;
 	}
-
-	// The list DTO carries no client/problem/price; the detail endpoint does.
-	// Детали догружаются дозированно: nginx держит отдельную очередь
-	// (api_details, 30/мин, burst 25 без nodelay), поэтому параллельный
-	// прогрев не выжигает квоту создания и не ловит 429.
-	await Promise.all(
-		result.map(async (order, index) => {
-			// мягкая волна: следующая пачка деталей стартует с разницей,
-			// чтобы попасть в средний темп очереди
-			await delay(200 * (index % 8));
-			try {
-				const detail = await request<BackendOrderDetailDto>(`/orders/${order.id}`);
-				order.clientName = detail.client?.name ?? detail.contactName ?? null;
-				order.problem = detail.problemDescription ?? null;
-				order.price = Number(detail.totalPrice);
-				order.priceFrom = false;
-				order.serviceName = detail.services?.map((service) => service.name).join(', ') || null;
-			} catch {
-				// leave the row as-is
-			}
-		})
-	);
-	return result;
 }
 
 // Sprint-2 price CRUD (cards 8–9) is live on the backend: writes go straight
