@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
@@ -246,12 +247,7 @@
 						target="_blank"
 						rel="noopener noreferrer"
 					>
-						<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-							<path
-								d="M12 2C6.48 2 2 6.48 2 12c0 5 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.23.19 2.23.19v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.45 2.89h-2.33v6.99C18.34 21.13 22 17 22 12c0-5.52-4.48-10-10-10z"
-								fill="currentColor"
-							/>
-						</svg>
+						<VkIcon />
 						Открыть VK
 					</a>
 				{:else}
@@ -324,28 +320,7 @@
 	}
 
 	.code-group {
-		display: grid;
-		grid-template-columns: repeat(6, 44px);
-		gap: 8px;
 		margin-top: 26px;
-		max-width: 320px;
-	}
-
-	.code-input {
-		width: 44px;
-		height: 52px;
-		text-align: center;
-		font-size: 20px;
-		font-weight: 600;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		transition: border-color 0.15s ease;
-	}
-
-	.code-input:focus {
-		border-color: var(--accent);
-		outline: none;
 	}
 
 	.form-error {

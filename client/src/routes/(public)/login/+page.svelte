@@ -343,28 +343,7 @@
 	}
 
 	.code-group {
-		display: grid;
-		grid-template-columns: repeat(6, 44px);
-		gap: 8px;
 		margin-top: 20px;
-		max-width: 320px;
-	}
-
-	.code-input {
-		width: 44px;
-		height: 52px;
-		text-align: center;
-		font-size: 20px;
-		font-weight: 600;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		transition: border-color 0.15s ease;
-	}
-
-	.code-input:focus {
-		border-color: var(--accent);
-		outline: none;
 	}
 
 	.form-error {

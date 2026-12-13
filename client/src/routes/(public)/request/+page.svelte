@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
 	import Button from '#lib/components/Button.svelte';
@@ -656,9 +657,7 @@
 					<div class="vk-panel__actions">
 						{#if vkLink && vkLinkFresh}
 							<button type="button" class="vk-panel__open" onclick={openVk}>
-								<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-									<path d="M12 2C6.48 2 2 6.48 2 12c0 5 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.23.19 2.23.19v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.45 2.89h-2.33v6.99C18.34 21.13 22 17 22 12c0-5.52-4.48-10-10-10z" fill="currentColor"/>
-								</svg>
+								<VkIcon />
 								Открыть VK
 							</button>
 						{:else}
@@ -1244,7 +1243,7 @@
 	}
 
 	.vk-panel__code {
-		margin-top: 16px;
+		margin-block: 16px;
 	}
 
 	.links {
