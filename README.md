@@ -379,7 +379,21 @@ GitHub Actions выполняет восстановление зависимо�
 
 ## Тестовый стенд
 
-На текущей VM API и PostgreSQL работают через Docker Compose, фронтенд доступен через nginx. Для браузера используется адрес сайта и относительный префикс `/api`.
+### Запуск и обновление стенда
+
+Из корня репозитория на Ubuntu выполните от пользователя с доступом к Docker и sudo:
+
+```bash
+bash deploy/start-stand.sh
+```
+
+Понадобятся Docker Compose v2, nginx, rsync, curl и Node.js 22.12+ с npm. Скрипт выбирает Node 22 через nvm, если nvm установлен. Настройки API и PostgreSQL хранятся в локальном `.env` в корне проекта. Перед первым запуском освободите порт 4173, если на нём работает `npm run preview`.
+
+Скрипт собирает сайт на хосте, запускает PostgreSQL и API в фоне, публикует статику в `/var/www/prophone/client/build` и проверяет сайт и `/api/services`. Конфигурацию `/etc/nginx/conf.d/prophone-stand.conf` и `/etc/nginx/proxy-prophone.conf` скрипт обновляет из `deploy/`. Для повторного запуска после обновления кода используйте ту же команду.
+
+После перезагрузки systemd запускает nginx и Docker. Политика `restart: unless-stopped` поднимает контейнеры, кроме остановленных вручную. Для диагностики используйте `docker compose ps`, `docker compose logs --tail=100 api` и `systemctl status nginx`.
+
+После установки nginx отдаёт фронтенд и проксирует запросы с префиксом `/api` в API.
 
 | Назначение | Адрес |
 |------------|-------|
