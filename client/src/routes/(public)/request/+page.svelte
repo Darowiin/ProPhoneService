@@ -17,6 +17,7 @@
 	import {
 		ApiError,
 		createOrder,
+		fetchMyProfile,
 		fetchServices,
 		isMockMode,
 		isOrderActiveForClient,
@@ -32,6 +33,26 @@
 	let customDevice = $state('');
 	let selectedServiceIds = $state<string[]>([]);
 	let contact = $state('');
+	let nameEdited = false;
+	let phoneEdited = false;
+
+	$effect(() => {
+		if (!session.ready || !session.user) return;
+
+		let cancelled = false;
+		fetchMyProfile()
+			.then((profile) => {
+				if (cancelled) return;
+				if (!nameEdited && !clientName) clientName = profile.name;
+				if (!phoneEdited && !contact && profile.phone) contact = formatPhone(profile.phone);
+			})
+			.catch(() => {
+				if (!cancelled) showToast('Не удалось загрузить профиль. Введите имя и телефон вручную.', 'error');
+			});
+
+		return () => { cancelled = true; };
+	});
+
 	/** Способ связи из макета V4: Телефон | VK (VK = подтверждение через бота). */
 	let contactChannel = $state<'phone' | 'vk'>('phone');
 	let problemDescription = $state('');
@@ -210,6 +231,7 @@
 	}
 
 	function onContactInput(event: Event): void {
+		phoneEdited = true;
 		contact = formatPhone((event.target as HTMLInputElement).value);
 	}
 
@@ -467,6 +489,7 @@
 					class="input"
 					class:input--error={!!fieldError('name')}
 					autocomplete="name"
+					oninput={() => (nameEdited = true)}
 					bind:value={clientName}
 					onblur={() => markTouched('name')}
 				/>

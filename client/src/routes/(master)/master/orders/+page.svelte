@@ -73,33 +73,31 @@
 	let dateFrom = $state('');
 	let dateTo = $state('');
 
-	async function loadOrders(): Promise<void> {
-		try {
-			loadError = false;
-			const list = await fetchOrders({ from: dateFrom || undefined, to: dateTo || undefined });
-			orders = list;
-			stats = deriveMasterStats(list, !isMockMode);
-		} catch {
-			loadError = true;
-			showToast('Не удалось загрузить заявки. Попробуйте обновить страницу.', 'error');
-		} finally {
-			loading = false;
-		}
-	}
-
-	// ── Load ────────────────────────────────────────────────────────────────
 	$effect(() => {
-		loadOrders();
-	});
+		const from = dateFrom || undefined;
+		const to = dateTo || undefined;
+		let cancelled = false;
 
-	// Apply the date filter server-side (card 7 contract); re-apply on change.
-	$effect(() => {
-		void dateFrom;
-		void dateTo;
-		if (!dateFrom && !dateTo) return;
-		if (isMockMode) return; // filtered client-side below
 		page = 1;
-		loadOrders();
+		loadError = false;
+		loading = true;
+
+		fetchOrders({ from, to })
+			.then((list) => {
+				if (cancelled) return;
+				orders = list;
+				stats = deriveMasterStats(list, !isMockMode);
+			})
+			.catch(() => {
+				if (cancelled) return;
+				loadError = true;
+				showToast('Не удалось загрузить заявки. Попробуйте обновить страницу.', 'error');
+			})
+			.finally(() => {
+				if (!cancelled) loading = false;
+			});
+
+		return () => { cancelled = true; };
 	});
 
 	// Client-side double-filter: exact today even before backend card 7 ships;
@@ -109,10 +107,6 @@
 	function resetDateFilter(): void {
 		dateFrom = '';
 		dateTo = '';
-		if (!isMockMode) {
-			page = 1;
-			loadOrders();
-		}
 	}
 
 	// Reset page when filters change

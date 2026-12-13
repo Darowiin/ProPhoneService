@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import { showToast } from '#lib/components/toast.svelte.ts';
 	import { theme } from '#lib/theme/theme.svelte.ts';
@@ -16,7 +17,7 @@
 			return;
 		}
 		if (session.role !== 'Master') {
-			showToast('Раздел доступен только мастеру. Войдите под аккаунтом мастера.');
+			untrack(() => showToast('Раздел доступен только мастеру. Войдите под аккаунтом мастера.'));
 			goto('/');
 		}
 	});
@@ -38,6 +39,7 @@
 	const ordersCount = 12;
 </script>
 
+{#if session.ready && session.role === 'Master'}
 <div class="workspace">
 	<aside class="sidebar">
 		<div class="sidebar__top">
@@ -123,6 +125,9 @@
 		</main>
 	</div>
 </div>
+{:else if !session.ready}
+	<p role="status">Загружаем кабинет…</p>
+{/if}
 <Toast />
 
 <style>

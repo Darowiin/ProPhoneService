@@ -22,8 +22,6 @@
 
 	const priceFormat = new Intl.NumberFormat('ru-RU');
 
-	(window as unknown as { __svcMount?: string }).__svcMount = `mounted:${Date.now()}`;
-
 	$effect(() => {
 		reload();
 	});

@@ -616,6 +616,11 @@ async function mockMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
 
 // ─── Public price + order flow (cards 3, 7, 8) ──────────────────────────────
 
+export async function fetchMyProfile(): Promise<{ name: string; phone: string | null }> {
+	if (isMockMode) return accountMock.user;
+	return request('/me');
+}
+
 export async function fetchServices(): Promise<ServiceDto[]> {
 	if (isMockMode) return mockServices.filter((service) => service.isActive);
 	return (await request<Record<string, unknown>[]>('/services')).map(asService);
