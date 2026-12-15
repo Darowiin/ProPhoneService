@@ -35,8 +35,6 @@
 	const currentSectionLabel = $derived(
 		navItems.find((item) => page.url.pathname.startsWith(item.href))?.label ?? 'Заявки'
 	);
-
-	const ordersCount = 12;
 </script>
 
 {#if session.ready && session.role === 'Master'}
@@ -56,9 +54,6 @@
 					href={item.href}
 				>
 					{item.label}
-					{#if item.id === 'orders'}
-						<span class="sidebar__count">{ordersCount}</span>
-					{/if}
 				</a>
 			{/each}
 		</nav>
@@ -187,18 +182,6 @@
 	.sidebar__item--active {
 		background: var(--accent-soft);
 		color: var(--accent);
-	}
-
-	.sidebar__count {
-		font-size: 12px;
-		background: var(--bg);
-		border-radius: 999px;
-		padding: 2px 8px;
-	}
-
-	.sidebar__item--active .sidebar__count {
-		background: var(--accent);
-		color: #ffffff;
 	}
 
 	.sidebar__bottom {

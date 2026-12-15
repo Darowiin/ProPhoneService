@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import OrderCodeInput from '#lib/components/OrderCodeInput.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
@@ -24,33 +26,13 @@
 
 	const canSubmit = $derived(/^\d{6}$/.test(code) && !busy);
 
-	let inputs: HTMLInputElement[] = $state([]);
+	let codeInput = $state<OrderCodeInput>();
 
-	/** Svelte action: keeps the six code inputs addressable. */
-	function updateRef(el: HTMLInputElement, index: number) {
-		inputs[index] = el;
-		return { destroy() { inputs[index] = undefined as unknown as HTMLInputElement; } };
+	function editCode(value: string) {
+		code = value;
+		formError = '';
+		if (canSubmit) void submitCode();
 	}
-
-	function onCodeInput(event: Event, index: number): void {
-		const input = event.currentTarget as HTMLInputElement;
-		const clean = input.value.replace(/\D/g, '').slice(-1);
-		input.value = clean;
-		code = code.slice(0, index) + clean + code.slice(index + 1);
-		if (clean && index < 5) inputs[index + 1]?.focus();
-	}
-
-	function onKeyDown(event: KeyboardEvent, index: number): void {
-		if (event.key === 'Backspace' && !(event.currentTarget as HTMLInputElement).value) {
-			code = code.slice(0, index) + code.slice(index + 1);
-			inputs[index - 1]?.focus();
-		}
-	}
-
-	// Auto submit when six digits are entered.
-	$effect(() => {
-		if (step === 'code' && /^\d{6}$/.test(code)) void submitCode();
-	});
 
 	function validateIdentifier(): boolean {
 		formError = '';
@@ -68,7 +50,7 @@
 			await session.requestCode(loginTarget);
 			step = 'code';
 			formError = '';
-			code = '';
+			codeInput?.reset();
 			startResendTimer();
 			if (isMockMode) showToast('Демо-режим: подойдёт любой 6-значный код');
 		} catch (error) {
@@ -79,6 +61,10 @@
 	}
 
 	let resendTimerId: ReturnType<typeof setInterval> | null = null;
+
+	onDestroy(() => {
+		if (resendTimerId) clearInterval(resendTimerId);
+	});
 
 	function startResendTimer(): void {
 		resendAfter = 60;
@@ -110,9 +96,8 @@
 				goto(next ?? '/account');
 			}
 		} catch (error) {
+			codeInput?.reset();
 			formError = error instanceof ApiError ? error.message : 'Неверный код. Попробуйте ещё раз.';
-			code = '';
-			inputs[0]?.focus();
 		} finally {
 			busy = false;
 		}
@@ -187,28 +172,8 @@
 					Отправили код в диалог с ботом VK
 				</p>
 
-				<div class="code-group" aria-label="Код из 6 цифр">
-					{#each ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as c, i (c)}
-						<input
-							class="code-input"
-							type="text"
-							inputmode="numeric"
-							maxlength="1"
-							autocomplete="one-time-code"
-							aria-label={"Цифра " + (i + 1)}
-							oninput={(e) => onCodeInput(e, i)}
-							onkeydown={(e) => onKeyDown(e, i)}
-							onpaste={(e) => {
-								const pasted = e.clipboardData?.getData('text').replace(/\D/g, '').slice(0, 6) ?? '';
-								if (pasted) {
-									e.preventDefault();
-									code = pasted;
-									for (const [j, input] of inputs.entries()) input.value = pasted[j] ?? '';
-								}
-							}}
-							use:updateRef={i}
-						/>
-					{/each}
+				<div class="login-code">
+					<OrderCodeInput bind:this={codeInput} onedit={editCode} />
 				</div>
 
 				{#if formError}
@@ -227,7 +192,7 @@
 					{:else}
 						<button class="action" type="button" onclick={resendCode}>Отправить код повторно</button>
 					{/if}
-					<button class="action" type="button" onclick={backToVkId}>← Изменить данные для входа</button>
+					<button class="action" type="button" disabled={busy} onclick={backToVkId}>← Изменить данные для входа</button>
 				</div>
 			{/if}
 		</div>
@@ -344,7 +309,7 @@
 		border-color: var(--danger);
 	}
 
-	.code-group {
+	.login-code {
 		margin-top: 20px;
 	}
 

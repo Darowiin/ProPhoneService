@@ -593,25 +593,20 @@ export async function fetchMasterClients(search: string, page: number, signal: A
 
 export async function fetchMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
 	if (isMockMode) return mockMasterStats(period);
-	try {
-		const raw = await request<{
-			fromUtc: string | null;
-			toUtc: string | null;
-			completedTotalPrice: number;
-			completedByDeviceType: { type: string; count: number }[];
-		}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`);
+	const raw = await request<{
+		fromUtc: string | null;
+		toUtc: string | null;
+		completedTotalPrice: number;
+		completedByDeviceType: { type: string; count: number }[];
+	}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`);
 
-		return {
-			repairsByType: Object.fromEntries(
-				raw.completedByDeviceType.map((item) => [item.type, item.count])
-			),
-			completedSum: Number(raw.completedTotalPrice),
-			completedCount: raw.completedByDeviceType.reduce((sum, item) => sum + item.count, 0)
-		};
-	} catch (error) {
-		if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return mockMasterStats(period);
-		throw error;
-	}
+	return {
+		repairsByType: Object.fromEntries(
+			raw.completedByDeviceType.map((item) => [item.type, item.count])
+		),
+		completedSum: Number(raw.completedTotalPrice),
+		completedCount: raw.completedByDeviceType.reduce((sum, item) => sum + item.count, 0)
+	};
 }
 
 /** Demo data in the mockup's spirit: October 2026, mixed device types. */
