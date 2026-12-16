@@ -2,6 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using ProPhoneService.Domain.Repositories;
 using ProPhoneService.Domain.Shared;
 using ProPhoneService.Domain.Shared.Enum;
 
@@ -48,6 +51,13 @@ internal static class TestJwt
     {
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
         return client;
+    }
+
+    public static void RegisterTestSessions(this IServiceCollection services)
+    {
+        var accounts = new Mock<IAccountRepository>();
+        accounts.Setup(x => x.IsSessionCurrentAsync(It.IsAny<Guid>(), 0, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        services.AddSingleton(accounts.Object);
     }
 
     private static string Create(Guid accountId, Guid clientId, AccountRole role, string? key = null)

@@ -65,9 +65,11 @@ public class MasterAccountSeeder(
             changed = true;
         }
 
-        var binding = await bindings.GetByPhoneAsync(phone, cancellationToken);
+        var binding = await bindings.GetByClientIdAsync(client.Id, cancellationToken);
         var recipient = authOptions.MasterVkUserId.ToString(CultureInfo.InvariantCulture);
-        if (binding is not null && binding.RecipientId != recipient)
+        var matches = await bindings.GetByRecipientAsync(recipient, cancellationToken);
+        if ((binding is not null && binding.RecipientId != recipient)
+            || matches.Any(match => match.AccountId != account.Id))
         {
             throw new InvalidOperationException("VK мастер-аккаунта не совпадает с доверенным ID в конфигурации");
         }

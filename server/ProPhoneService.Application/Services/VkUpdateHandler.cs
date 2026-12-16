@@ -28,22 +28,31 @@ public class VkUpdateHandler(MessengerBindingService bindings, INotifier notifie
             return;
         }
 
-        if (!await bindings.BindAsync(MessengerChannel.Vk, Text(message, "ref"), senderId, cancellationToken))
+        var recipient = senderId.ToString(CultureInfo.InvariantCulture);
+        var token = Text(message, "ref");
+        if (token is null && string.Equals(Text(message, "text")?.Trim(), "id", StringComparison.OrdinalIgnoreCase))
+        {
+            await notifier.SendAsync(MessengerChannel.Vk, recipient, $"Ваш VK ID для входа: {recipient}", cancellationToken);
+            return;
+        }
+
+        if (!await bindings.BindAsync(MessengerChannel.Vk, token, senderId, cancellationToken))
         {
             return;
         }
 
-        var binding = await bindings.GetLinkedBindingAsync(Text(message, "ref")!, cancellationToken);
+        var binding = await bindings.GetLinkedBindingAsync(token!, cancellationToken);
         if (binding is null)
         {
             return;
         }
 
-        await notifier.SendAsync(MessengerChannel.Vk, senderId.ToString(CultureInfo.InvariantCulture),
+        await notifier.SendAsync(MessengerChannel.Vk, recipient,
             NotificationMessages.MessengerLinked,
             cancellationToken);
 
-        await auth.RequestCodeAsync(binding.Phone, cancellationToken, binding.OrderId);
+        await auth.RequestCodeAsync(null, cancellationToken, binding.OrderId,
+            vkUserId: binding.OrderId is null ? recipient : null);
     }
 
     private static string? Text(JsonElement element, string name) =>

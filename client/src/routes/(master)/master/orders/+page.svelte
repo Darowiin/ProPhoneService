@@ -3,7 +3,9 @@
 	import { showToast } from '#lib/components/toast.svelte.ts';
 	import { workshop } from '../../../../mocks/db.ts';
 	import {
-		fetchOrders,
+		fetchOrderPages,
+		fetchMasterStats,
+		type MasterStatsDto,
 		deriveMasterStats,
 		isMockMode,
 		changeOrderStatus,
@@ -16,6 +18,9 @@
 	// ── Data ───────────────────────────────────────────────────────────────
 	let orders = $state<RepairOrderDto[]>([]);
 	let stats = $state<MasterStats | null>(null);
+	let monthlyStats = $state<MasterStatsDto | null>(null);
+	let monthlyError = $state(false);
+	let issuanceVersion = $state(0);
 	let loading = $state(true);
 	let loadError = $state(false);
 
@@ -30,28 +35,29 @@
 
 	const priceFormat = new Intl.NumberFormat('ru-RU');
 
+	let dateFrom = $state('');
+	let dateTo = $state('');
+	const dateFilterActive = $derived(!!dateFrom || !!dateTo);
+	const visitDay = new Intl.DateTimeFormat('sv-SE', { timeZone: workshop.timeZone });
+
+	const matching = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		return orders.filter((order) => {
+			if (dateFilterActive) {
+				if (!order.preferredVisitAt) return false;
+				const day = visitDay.format(new Date(order.preferredVisitAt));
+				if ((dateFrom && day < dateFrom) || (dateTo && day > dateTo)) return false;
+			}
+
+			return !q || order.clientName?.toLowerCase().includes(q) ||
+				order.deviceName.toLowerCase().includes(q) ||
+				(isMockMode && order.orderNumber.toLowerCase().includes(q));
+		});
+	});
+
 	const filtered = $derived(
-		orders
+		matching
 			.filter((o) => filter === 'all' || o.status === filter)
-			.filter((o) => {
-				if (!dateFilterActive) return true;
-				// Same semantics as the API request (visitFrom/visitTo): the range
-				// applies to the preferred visit time, not the creation date.
-				const visit = Date.parse(o.preferredVisitAt ?? '');
-				if (Number.isNaN(visit)) return false;
-				const from = dateFrom ? Date.parse(`${dateFrom}T00:00:00`) : -Infinity;
-				const to = dateTo ? Date.parse(`${dateTo}T23:59:59.999`) : Infinity;
-				return visit >= from && visit <= to;
-			})
-			.filter((o) => {
-				const q = query.trim().toLowerCase();
-				if (!q) return true;
-				return (
-					o.orderNumber.toLowerCase().includes(q) ||
-					(o.clientName?.toLowerCase().includes(q) ?? false) ||
-					o.deviceName.toLowerCase().includes(q)
-				);
-			})
 			.toSorted((a, b) => {
 				const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
 				return sort === 'new' ? diff : -diff;
@@ -62,63 +68,71 @@
 	const safePage = $derived(Math.min(page, totalPages));
 	const pageOrders = $derived(filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE));
 
-	const chips = $derived<{ id: StatusFilter; label: string; count: number }[]>([
-		{ id: 'all', label: 'Все', count: orders.length },
-		{ id: 'Created', label: 'Принята', count: stats?.statusCounts.Created ?? 0 },
-		{ id: 'InProgress', label: 'В ремонте', count: stats?.statusCounts.InProgress ?? 0 },
-		{ id: 'Ready', label: 'Готов к выдаче', count: stats?.statusCounts.Ready ?? 0 }
+	const chips = $derived<{ id: StatusFilter; label: string; count: number | string }[]>([
+		{ id: 'all', label: 'Все', count: matching.length },
+		{ id: 'Created', label: 'Принята', count: matching.filter((order) => order.status === 'Created').length },
+		{ id: 'InProgress', label: 'В ремонте', count: matching.filter((order) => order.status === 'InProgress').length },
+		{ id: 'Ready', label: 'Готов к выдаче', count: matching.filter((order) => order.status === 'Ready').length }
 	]);
 
-	// ── Date filter (sprint-2 card 15) ─────────────────────────────────────
-	let dateFrom = $state('');
-	let dateTo = $state('');
-
-	async function loadOrders(): Promise<void> {
+	async function loadOrders(signal: AbortSignal) {
 		try {
-			loadError = false;
-			const list = await fetchOrders({ from: dateFrom || undefined, to: dateTo || undefined });
-			orders = list;
-			stats = deriveMasterStats(list, !isMockMode);
+			for await (const batch of fetchOrderPages(signal)) {
+				if (signal.aborted) return;
+				orders.push(...batch);
+			}
+
+			if (!signal.aborted) stats = deriveMasterStats(orders, !isMockMode);
 		} catch {
+			if (signal.aborted) return;
 			loadError = true;
-			showToast('Не удалось загрузить заявки. Попробуйте обновить страницу.', 'error');
+			showToast('Не удалось загрузить все заявки. Обновите страницу.', 'error');
 		} finally {
-			loading = false;
+			if (!signal.aborted) loading = false;
 		}
 	}
 
-	// ── Load ────────────────────────────────────────────────────────────────
 	$effect(() => {
-		loadOrders();
-	});
-
-	// Apply the date filter server-side (card 7 contract); re-apply on change.
-	$effect(() => {
-		void dateFrom;
-		void dateTo;
-		if (!dateFrom && !dateTo) return;
-		if (isMockMode) return; // filtered client-side below
+		const controller = new AbortController();
 		page = 1;
-		loadOrders();
+		orders = [];
+		stats = null;
+		loadError = false;
+		loading = true;
+
+		void loadOrders(controller.signal);
+		return () => controller.abort();
 	});
 
-	// Client-side double-filter: exact today even before backend card 7 ships;
-	// once it filters server-side the client pass is a no-op on the same range.
-	const dateFilterActive = $derived(!!dateFrom || !!dateTo);
+	// После выдачи заново запрашиваем тот же месячный отчёт, что и на вкладке «Отчёты».
+	$effect(() => {
+		void issuanceVersion;
+		const controller = new AbortController();
+		monthlyStats = null;
+		monthlyError = false;
+
+		fetchMasterStats('month', controller.signal)
+			.then((result) => {
+				if (!controller.signal.aborted) monthlyStats = result;
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) monthlyError = true;
+			});
+
+		return () => controller.abort();
+	});
 
 	function resetDateFilter(): void {
 		dateFrom = '';
 		dateTo = '';
-		if (!isMockMode) {
-			page = 1;
-			loadOrders();
-		}
 	}
 
 	// Reset page when filters change
 	$effect(() => {
 		void filter;
 		void query;
+		void dateFrom;
+		void dateTo;
 		page = 1;
 	});
 
@@ -132,6 +146,7 @@
 		order.status = next;
 		try {
 			await changeOrderStatus(order.id, next);
+			if (next === 'Completed') issuanceVersion++;
 			stats = deriveMasterStats(orders, !isMockMode);
 			showToast(`Заявка ${displayReference(order)}: статус изменён на «${statusLabels[next]}»`);
 		} catch (error) {
@@ -147,15 +162,8 @@
 	}
 
 	// ── Formatting ──────────────────────────────────────────────────────────
-	function formatDate(iso: string): string {
-		return new Date(iso).toLocaleDateString('ru-RU', {
-			day: '2-digit',
-			month: '2-digit',
-			timeZone: workshop.timeZone
-		});
-	}
-
-	function formatVisit(iso: string): string {
+	function formatVisit(iso: string | null): string {
+		if (!iso) return '—';
 		return new Date(iso).toLocaleString('ru-RU', {
 			dateStyle: 'short',
 			timeStyle: 'short',
@@ -202,8 +210,10 @@
 			</article>
 			<article class="stat">
 				<p class="stat__label">Выручка за месяц</p>
-				<p class="stat__value">{stats.revenueMonth ?? '—'}</p>
-				<p class="stat__note">{stats.revenueNote}</p>
+				<p class="stat__value">{monthlyStats ? `${priceFormat.format(monthlyStats.completedSum)} ₽` : '—'}</p>
+				<p class="stat__note">
+					{monthlyStats ? `Выдано устройств: ${monthlyStats.completedCount}` : monthlyError ? 'Отчёт недоступен' : 'Загружаем отчёт…'}
+				</p>
 			</article>
 			<article class="stat">
 				<p class="stat__label">Клиенты</p>
@@ -253,19 +263,17 @@
 			<input
 				class="daterange__input"
 				type="date"
-				aria-label="Заявки с даты"
+				aria-label="Дата визита с"
 				max={dateTo || undefined}
 				bind:value={dateFrom}
-				onchange={() => (page = 1)}
 			/>
 			<span class="daterange__dash" aria-hidden="true">—</span>
 			<input
 				class="daterange__input"
 				type="date"
-				aria-label="Заявки по дату"
+				aria-label="Дата визита по"
 				min={dateFrom || undefined}
 				bind:value={dateTo}
-				onchange={() => (page = 1)}
 			/>
 			{#if dateFrom || dateTo}
 				<button class="daterange__reset" type="button" onclick={resetDateFilter}>Сбросить</button>
@@ -275,12 +283,13 @@
 
 	<!-- ── Orders list ── -->
 	{#if loading}
-		<p class="state">Загружаем заявки…</p>
+		<p role="status">Загружаем заявки…</p>
 	{:else if loadError}
-		<p class="state state--error">Заявки не загрузились. Обновите страницу.</p>
-	{:else if pageOrders.length === 0}
+		<p class="state state--error">Не удалось загрузить все заявки. Обновите страницу.</p>
+	{/if}
+	{#if pageOrders.length === 0 && !loading && !loadError}
 		<p class="state">{dateFilterActive ? 'Ничего не найдено за выбранный период.' : 'Заявок по фильтру нет.'}</p>
-	{:else}
+	{:else if pageOrders.length > 0}
 		<section class="table" aria-label="Список заявок">
 			<!-- Desktop table -->
 			<div class="table__scroll">
@@ -288,11 +297,11 @@
 					<thead>
 						{#if isMockMode}
 							<tr>
-								<th scope="col">№ заявки</th><th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Услуга</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата</th>
+								<th scope="col">№ заявки</th><th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Услуга</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата визита</th>
 							</tr>
 						{:else}
 							<tr>
-								<th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Причина обращения</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата</th>
+								<th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Причина обращения</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата визита</th>
 							</tr>
 						{/if}
 					</thead>
@@ -306,14 +315,14 @@
 									<td class="row__service">{order.serviceName ?? '—'}</td>
 									<td class="row__price">{price(order)}</td>
 									<td><StatusSelect status={order.status} disabled={changing !== null} onchange={(next) => onStatusChange(order, next)} /></td>
-									<td class="row__date">{formatDate(order.createdAt)}</td>
+									<td class="row__date">{formatVisit(order.preferredVisitAt)}</td>
 								{:else}
 									<td class="row__client">{order.clientName ?? '—'}</td>
 									<td class="row__device">{order.deviceName}</td>
-									<td class="row__problem">{order.problem ?? order.serviceName ?? '—'}</td>
+									<td><span class="row__problem">{order.problem ?? order.serviceName ?? '—'}</span></td>
 									<td class="row__price">{price(order)}</td>
 									<td><StatusSelect status={order.status} disabled={changing !== null} onchange={(next) => onStatusChange(order, next)} /></td>
-									<td class="row__date">{formatDate(order.createdAt)}</td>
+									<td class="row__date">{formatVisit(order.preferredVisitAt)}</td>
 								{/if}
 							</tr>
 						{/each}
@@ -327,15 +336,12 @@
 					<li class="card">
 						<div class="card__head">
 							<span class="card__number" title={isMockMode ? order.id : undefined}>{isMockMode ? displayReference(order) : (order.clientName ?? 'Клиент без имени')}</span>
-							<span class="card__date">{formatDate(order.createdAt)}</span>
+							<span class="card__date">Визит: {formatVisit(order.preferredVisitAt)}</span>
 						</div>
 						<p class="card__device">{order.deviceName}</p>
 						{#if isMockMode}
 							<p class="card__client">{order.clientName ?? '—'}</p>
 							<p class="card__service">{order.serviceName ?? '—'}</p>
-						{/if}
-						{#if !isMockMode}
-							<p class="card__service">Желаемый визит: {order.preferredVisitAt ? formatVisit(order.preferredVisitAt) : '—'}</p>
 						{/if}
 						<div class="card__bottom">
 							{#if isMockMode}
@@ -671,10 +677,8 @@
 	}
 
 	.row__client {
-		display: block;
 		font-size: 12px;
 		color: var(--muted);
-		margin-top: 2px;
 	}
 
 	.row__device,
@@ -688,6 +692,8 @@
 
 	.row__problem {
 		display: -webkit-box;
+		white-space: normal;
+		overflow-wrap: anywhere;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;

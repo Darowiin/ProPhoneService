@@ -43,6 +43,7 @@ public class ChangeStatusEndpointTests
                 host.UseSetting("Notifications:RetryDelay", "00:00:00");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var repository = new Mock<IRepairOrderRepository>();
                     repository
                         .Setup(r => r.GetForStatusChangeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))

@@ -176,8 +176,6 @@ export function serviceOrderIndex(name: string): number {
 	return index === -1 ? serviceCatalog.length : index;
 }
 
-export const priceUpdatedAt = '1 октября 2026';
-
 export interface ReviewItem {
 	id: string;
 	author: string;

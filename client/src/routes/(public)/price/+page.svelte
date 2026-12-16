@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
 	import Button from '#lib/components/Button.svelte';
-	import { priceUpdatedAt, serviceMeta, serviceOrderIndex } from '../../../mocks/db.ts';
+	import { serviceMeta, serviceOrderIndex } from '../../../mocks/db.ts';
 	import { fetchServices, type ServiceDto } from '../../../services/api.ts';
 
 	let services = $state<ServiceDto[]>([]);
@@ -39,7 +39,6 @@
 
 	<div class="toolbar">
 		<span class="filter filter--active">Общий прайс</span>
-		<p class="updated">Цены обновлены {priceUpdatedAt}</p>
 	</div>
 
 	{#if failed}
@@ -143,11 +142,6 @@
 		color: var(--accent);
 		border-color: var(--accent);
 		background: var(--accent-soft);
-	}
-
-	.updated {
-		font-size: 12px;
-		color: var(--muted);
 	}
 
 	.load-error {

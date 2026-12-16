@@ -41,7 +41,13 @@ public class MessengerBindingService(IMessengerBindingRepository bindings,
         var account = await accounts.GetByIdAsync(accountId, cancellationToken);
         var client = account is null ? null : await clients.GetByIdAsync(account.ClientId, cancellationToken);
 
-        return client is null ? null : await CreateAsync(client.Phone, channel, null, accountId,
+        if (client is null)
+        {
+            return null;
+        }
+
+        var phone = client.Phone ?? (await bindings.GetByClientIdAsync(client.Id, cancellationToken))?.Phone;
+        return await CreateAsync(phone, channel, null, accountId,
             timeProvider.GetUtcNow().UtcDateTime.AddMinutes(ConfirmationRules.LifetimeMinutes), cancellationToken);
     }
 

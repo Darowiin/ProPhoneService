@@ -4,100 +4,117 @@
 	import Button from '#lib/components/Button.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import type { RepairOrderDto } from '../../../../services/api.ts';
-	import { fetchOrderById } from '../../../../services/api.ts';
+	import { session } from '#lib/auth/session.svelte.ts';
+	import { ApiError, fetchOrderById } from '../../../../services/api.ts';
 	import { workshop } from '../../../../mocks/db.ts';
 
-	// The Guid stays internal for routes; the client sees the order number.
 	let order = $state<RepairOrderDto | null>(null);
-	let notFound = $state(false);
+	let errorMessage = $state('');
 	const orderId = $derived(page.url.searchParams.get('id') ?? '');
-	const orderNumberParam = $derived(page.url.searchParams.get('number') ?? '');
-	const orderNumber = $derived(order?.orderNumber || orderNumberParam);
 
 	$effect(() => {
 		if (!orderId) {
 			goto('/request');
 			return;
 		}
+		if (!session.ready) return;
+
+		let cancelled = false;
+		order = null;
+		errorMessage = '';
+
 		fetchOrderById(orderId)
-			.then((result) => (order = result))
-			.catch(() => (notFound = true));
+			.then((result) => {
+				if (cancelled) return;
+				if (result.status === 'Cancelled') {
+					errorMessage = 'Заявка отменена';
+				} else if (!result.status || result.status === 'PendingContact') {
+					errorMessage = 'Заявка ещё не подтверждена';
+				} else {
+					order = result;
+				}
+			})
+			.catch((error) => {
+				if (cancelled) return;
+				if (error instanceof ApiError && error.status === 404) {
+					errorMessage = 'Заявка не найдена';
+				} else if (error instanceof ApiError && error.status === 401) {
+					errorMessage = 'Войдите в личный кабинет, чтобы проверить заявку';
+				} else {
+					errorMessage = 'Не удалось проверить статус заявки';
+				}
+			});
+
+		return () => { cancelled = true; };
 	});
 
-	// Recap prefers the API data; the query params from the form are the fallback.
-	const device = $derived(order?.deviceName || page.url.searchParams.get('device') || '');
-	const services = $derived(order?.serviceName || page.url.searchParams.get('services') || '');
-	const price = $derived(
-		order && order.price !== null && order.price !== undefined
-			? order.price === 0 ? '0' : String(order.price)
-			: page.url.searchParams.get('price') ?? '—'
-	);
-	const date = $derived(order?.preferredVisitAt ?? page.url.searchParams.get('date') ?? '');
-	const time = $derived(page.url.searchParams.get('time') ?? '');
-
-	const dateFormatted = $derived(
-		date
-			? new Date(date.length === 10 ? `${date}T12:00:00Z` : date).toLocaleDateString('ru-RU', {
-				day: 'numeric',
-				month: 'long',
-				timeZone: workshop.timeZone
-			})
-			: ''
-	);
-
+	const visitFormat = new Intl.DateTimeFormat('ru-RU', {
+		day: 'numeric',
+		month: 'long',
+		year: 'numeric',
+		hour: '2-digit',
+		minute: '2-digit',
+		timeZone: workshop.timeZone
+	});
 </script>
 
 {#if orderId}
 	<section class="container section success">
 		<div class="card">
-			<div class="check" aria-hidden="true">
-				<svg width="32" height="32" viewBox="0 0 24 24" fill="none">
-					<path d="M5 12.5 10 17.5 19 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-				</svg>
-			</div>
-
-			<h1 class="title">
-				{orderNumber ? `Заявка №${orderNumber} принята` : 'Заявка принята'}
-			</h1>
-
-			<p class="text">
-				Мы сохранили заявку. Мастер проведёт бесплатную диагностику и подтвердит стоимость.
-				Начнём ремонт только после вашего согласия.
-			</p>
-
-			<dl class="recap">
-				{#if orderNumber}
-					<div><dt>Номер заявки</dt><dd>{orderNumber}</dd></div>
-				{/if}
-				{#if device}
-					<div><dt>Устройство</dt><dd>{device}</dd></div>
-				{/if}
-				{#if services}
-					<div><dt>Услуги</dt><dd>{services}</dd></div>
-				{/if}
-				{#if dateFormatted}
-					<div><dt>Дата визита</dt><dd>{dateFormatted}{time ? `, ${time}` : ''}</dd></div>
-				{/if}
-				<div>
-					<dt>Ориентировочная цена</dt>
-					<dd>{price === '—' ? 'Уточнит мастер' : `от ${price} ₽`}</dd>
+			{#if errorMessage}
+				<h1 class="title" role="alert">{errorMessage}</h1>
+				<div class="actions">
+					<Button href={session.user ? '/account' : '/login'}>Личный кабинет</Button>
 				</div>
-			</dl>
+			{:else if order}
+				<div class="check" aria-hidden="true">
+					<svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+						<path d="M5 12.5 10 17.5 19 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
+				</div>
 
-			<div class="status-line">
-				{#if order}
+				<h1 class="title">
+					{order.orderNumber ? `Заявка №${order.orderNumber} принята` : 'Заявка принята'}
+				</h1>
+
+				<p class="text">
+					Мы сохранили заявку. Мастер проведёт бесплатную диагностику и подтвердит стоимость.
+					Начнём ремонт только после вашего согласия.
+				</p>
+
+				<dl class="recap">
+					{#if order.orderNumber}
+						<div><dt>Номер заявки</dt><dd>{order.orderNumber}</dd></div>
+					{/if}
+					{#if order.deviceName}
+						<div><dt>Устройство</dt><dd>{order.deviceName}</dd></div>
+					{/if}
+					{#if order.serviceName}
+						<div><dt>Услуги</dt><dd>{order.serviceName}</dd></div>
+					{/if}
+					{#if order.preferredVisitAt}
+						<div>
+							<dt>Дата и время визита</dt>
+							<dd>{visitFormat.format(new Date(order.preferredVisitAt))}</dd>
+						</div>
+					{/if}
+					<div>
+						<dt>Ориентировочная цена</dt>
+						<dd>{order.price === null ? 'Уточнит мастер' : `от ${order.price} ₽`}</dd>
+					</div>
+				</dl>
+
+				<div class="status-line">
 					<span class="status-label">Статус заявки:</span>
 					<StatusBadge status={order.status} />
-				{:else if notFound}
-					<span class="status-label status-label--warn">Статус появится, когда мастерская обработает заявку.</span>
-				{:else}
-					<span class="status-label">Проверяем статус…</span>
-				{/if}
-			</div>
+				</div>
 
-			<div class="actions">
-				<Button href="/">На главную</Button>
-			</div>
+				<div class="actions">
+					<Button href="/">На главную</Button>
+				</div>
+			{:else}
+				<p class="text" role="status">Проверяем статус заявки…</p>
+			{/if}
 		</div>
 	</section>
 {/if}
@@ -185,10 +202,6 @@
 	.status-label {
 		font-size: 13px;
 		color: var(--muted);
-	}
-
-	.status-label--warn {
-		color: var(--warning);
 	}
 
 	.actions {

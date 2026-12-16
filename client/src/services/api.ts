@@ -25,6 +25,7 @@ export interface RepairOrderDto {
 	id: string;
 	/** Human-readable order number (З-000001); the Guid `id` stays for routes. */
 	orderNumber: string;
+	clientId: string | null;
 	clientName: string | null;
 	deviceName: string;
 	serviceName: string | null;
@@ -141,6 +142,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0001-4a01-9c11-111111111111',
 		orderNumber: 'З-1048',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 13',
 		serviceName: 'Замена аккумулятора',
@@ -154,6 +156,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0002-4a01-9c11-222222222222',
 		orderNumber: 'З-1047',
+		clientId: 'demo-client-2',
 		clientName: 'Дмитрий Волков',
 		deviceName: 'Samsung Galaxy S23',
 		serviceName: 'Замена дисплея',
@@ -167,6 +170,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0003-4a01-9c11-333333333333',
 		orderNumber: 'З-1046',
+		clientId: 'demo-client-3',
 		clientName: 'Мария Соколова',
 		deviceName: 'Xiaomi Redmi Note 12',
 		serviceName: 'Не заряжается',
@@ -180,6 +184,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0004-4a01-9c11-444444444444',
 		orderNumber: 'З-1045',
+		clientId: 'demo-client-4',
 		clientName: 'Илья Козлов',
 		deviceName: 'iPhone 14',
 		serviceName: 'Замена заднего стекла',
@@ -193,6 +198,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0005-4a01-9c11-555555555555',
 		orderNumber: 'З-1021',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 13',
 		serviceName: 'Замена дисплея',
@@ -206,6 +212,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0006-4a01-9c11-666666666666',
 		orderNumber: 'З-0986',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'Samsung Galaxy A52',
 		serviceName: 'Замена разъёма зарядки',
@@ -219,6 +226,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0007-4a01-9c11-777777777777',
 		orderNumber: 'З-0912',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 11',
 		serviceName: 'Замена аккумулятора',
@@ -231,23 +239,16 @@ const orders: RepairOrderDto[] = [
 	}
 ];
 
-// Master panel stats derived from the loaded orders. The current backend DTO
-// returns no revenue or client fields, so those cards render placeholders live.
-
 export interface MasterStats {
 	todayCount: number;
 	todayDelta: string;
 	inWork: number;
 	inWorkNote: string;
-	revenueMonth: string | null;
-	revenueNote: string;
 	clientsCount: number | null;
 	clientsNote: string;
 	totalOrders: number;
 	statusCounts: Record<RepairStatus, number>;
 }
-
-const priceFormat = new Intl.NumberFormat('ru-RU');
 
 export function deriveMasterStats(
 	source: RepairOrderDto[],
@@ -266,29 +267,16 @@ export function deriveMasterStats(
 	let yesterdayCount = 0;
 	let inWork = 0;
 	const clients = new Set<string>();
-	const nowMonth = now.getUTCMonth();
-	const nowYear = now.getUTCFullYear();
-	const monthStart = Date.UTC(nowYear, nowMonth, 1);
-	let monthRevenue = 0;
-	let monthCompleted = 0;
 
 	for (const order of source) {
 		if (order.status) statusCounts[order.status]++;
-		if (order.clientName) clients.add(order.clientName);
+		if (order.clientId) clients.add(order.clientId);
 		const created = new Date(order.createdAt);
 		if (sameWorkshopDay(created, now)) todayCount++;
 		if (sameWorkshopDay(created, new Date(now.getTime() - 86_400_000))) yesterdayCount++;
 		if (order.status === 'InProgress') inWork++;
-		// API mode warms the price for every loaded row (detail enrichment),
-		// so the month revenue is computable locally — but only over the
-		// loaded page, hence the honest note for the backend mode.
-		if (order.status === 'Completed' && order.price !== null && created.getTime() >= monthStart) {
-			monthRevenue += order.price;
-			monthCompleted++;
-		}
 	}
 
-	const monthName = now.toLocaleDateString('ru-RU', { month: 'long', timeZone: workshop.timeZone });
 	const delta = todayCount - yesterdayCount;
 	return {
 		todayCount,
@@ -298,10 +286,6 @@ export function deriveMasterStats(
 				: `${delta > 0 ? '+' : ''}${delta} к предыдущему дню`,
 		inWork,
 		inWorkNote: 'На мастере с момента приёма',
-		revenueMonth: `${priceFormat.format(monthRevenue)} ₽`,
-		revenueNote: backendMode
-			? `по загруженным заявкам · ${monthCompleted} ${pluralize(monthCompleted, ['ремонт', 'ремонта', 'ремонтов'])}`
-			: `${monthName} ${now.getUTCFullYear()} · ${monthCompleted} ${pluralize(monthCompleted, ['ремонт', 'ремонта', 'ремонтов'])}`,
 		clientsCount: clients.size,
 		clientsNote: backendMode ? 'уникальные клиенты в выборке' : 'Клиенты в мок-данных',
 		totalOrders: source.length,
@@ -318,14 +302,6 @@ function sameWorkshopDay(a: Date, b: Date): boolean {
 	});
 
 	return format.format(a) === format.format(b);
-}
-
-function pluralize(n: number, forms: [string, string, string]): string {
-	const mod10 = n % 10;
-	const mod100 = n % 100;
-	if (mod10 === 1 && mod100 !== 11) return forms[0];
-	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
-	return forms[2];
 }
 
 let nextOrderNumber = 1049;
@@ -348,7 +324,14 @@ interface BackendOrderDto {
 	statusTimeline: RepairStatusHistoryDto[];
 }
 
-/** GET /orders/{id} or GET /me/orders/{id} — the list DTO omits these fields. */
+interface MasterOrderListItem extends BackendOrderDto {
+	clientId: string | null;
+	clientName: string | null;
+	serviceNames: string[];
+	totalPrice: number;
+	problemDescription: string | null;
+}
+
 interface BackendOrderDetailDto extends BackendOrderDto {
 	client: { id: string; name: string; phone: string | null } | null;
 	/** Контакты из формы заявки: клиент ещё не создан, пока заявка не подтверждена. */
@@ -366,16 +349,17 @@ interface BackendCreateOrderResponse {
 	messengerLink: { channel: string; url: string; expiresAtUtc: string } | null;
 }
 
-function asFrontendOrder(order: BackendOrderDto): RepairOrderDto {
+function asFrontendOrder(order: MasterOrderListItem): RepairOrderDto {
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber,
-		clientName: null,
+		clientId: order.clientId,
+		clientName: order.clientName ?? null,
 		deviceName: [order.device.manufacturer, order.device.model].filter(Boolean).join(' '),
-		serviceName: null,
-		price: null,
+		serviceName: order.serviceNames?.join(', ') || null,
+		price: order.totalPrice ?? null,
 		priceFrom: false,
-		problem: null,
+		problem: order.problemDescription ?? null,
 		status: order.status,
 		createdAt: order.createdAt,
 		preferredVisitAt: order.preferredVisitAt,
@@ -456,52 +440,29 @@ const delay = (ms = 250) => {
 	return promise;
 };
 
-/** Sprint-2 card 7: filter by the preferred visit date (ISO yyyy-mm-dd). */
-interface FetchOrdersOptions {
-	from?: string;
-	to?: string;
+async function* fetchPages<T extends { id: string }>(path: string, signal: AbortSignal) {
+	// Новая заявка может сдвинуть границу страниц во время загрузки.
+	const seen = new Set<string>();
+	for (let page = 1; !signal.aborted; page++) {
+		const items = await request<T[]>(`${path}?page=${page}`, { signal });
+		const batch = items.filter((order) => !seen.has(order.id));
+		if (!batch.length) return;
+
+		for (const order of batch) seen.add(order.id);
+		yield batch;
+		if (items.length < apiPageSize) return;
+	}
 }
 
-export async function fetchOrders(options: FetchOrdersOptions = {}): Promise<RepairOrderDto[]> {
+export async function* fetchOrderPages(signal: AbortSignal) {
 	if (isMockMode) {
-		await delay();
-		return [...orders];
+		yield [...orders];
+		return;
 	}
 
-	const params = new URLSearchParams();
-	if (options.from) params.set('visitFrom', `${options.from}T00:00:00Z`);
-	if (options.to) params.set('visitTo', `${options.to}T23:59:59Z`);
-	const suffix = params.size > 0 ? `&${params.toString()}` : '';
-
-	const result: RepairOrderDto[] = [];
-	for (let page = 1; ; page++) {
-		const items = await request<BackendOrderDto[]>(`/orders?page=${page}${suffix}`);
-		result.push(...items.map(asFrontendOrder));
-		if (items.length < apiPageSize) break;
+	for await (const batch of fetchPages<MasterOrderListItem>('/orders', signal)) {
+		yield batch.map(asFrontendOrder);
 	}
-
-	// The list DTO carries no client/problem/price; the detail endpoint does.
-	// Детали догружаются дозированно: nginx держит отдельную очередь
-	// (api_details, 30/мин, burst 25 без nodelay), поэтому параллельный
-	// прогрев не выжигает квоту создания и не ловит 429.
-	await Promise.all(
-		result.map(async (order, index) => {
-			// мягкая волна: следующая пачка деталей стартует с разницей,
-			// чтобы попасть в средний темп очереди
-			await delay(200 * (index % 8));
-			try {
-				const detail = await request<BackendOrderDetailDto>(`/orders/${order.id}`);
-				order.clientName = detail.client?.name ?? detail.contactName ?? null;
-				order.problem = detail.problemDescription ?? null;
-				order.price = Number(detail.totalPrice);
-				order.priceFrom = false;
-				order.serviceName = detail.services?.map((service) => service.name).join(', ') || null;
-			} catch {
-				// leave the row as-is
-			}
-		})
-	);
-	return result;
 }
 
 // Sprint-2 price CRUD (cards 8–9) is live on the backend: writes go straight
@@ -576,27 +537,51 @@ export interface MasterStatsDto {
 	completedCount: number;
 }
 
-export async function fetchMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
-	if (isMockMode) return mockMasterStats(period);
-	try {
-		const raw = await request<{
-			fromUtc: string | null;
-			toUtc: string | null;
-			completedTotalPrice: number;
-			completedByDeviceType: { type: string; count: number }[];
-		}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`);
+export interface MasterClientsPage {
+	items: {
+		id: string;
+		name: string;
+		phone: string | null;
+		orderCount: number;
+		lastOrderAt: string | null;
+	}[];
+	total: number;
+	pageSize: number;
+}
 
-		return {
-			repairsByType: Object.fromEntries(
-				raw.completedByDeviceType.map((item) => [item.type, item.count])
-			),
-			completedSum: Number(raw.completedTotalPrice),
-			completedCount: raw.completedByDeviceType.reduce((sum, item) => sum + item.count, 0)
-		};
-	} catch (error) {
-		if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return mockMasterStats(period);
-		throw error;
+export async function fetchMasterClients(search: string, page: number, signal: AbortSignal): Promise<MasterClientsPage> {
+	if (isMockMode) {
+		const { user, orders } = accountMock;
+		const digits = search.replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7');
+		const matches = user.name.toLowerCase().includes(search.toLowerCase())
+			|| (digits && user.phone.replace(/\D/g, '').includes(digits));
+		const items = matches && page === 1
+			? [{ ...user, orderCount: orders.length, lastOrderAt: orders[0]?.createdAt ?? null }]
+			: [];
+		return { items, total: matches ? 1 : 0, pageSize: apiPageSize };
 	}
+
+	const params = new URLSearchParams({ page: String(page) });
+	if (search) params.set('search', search);
+	return request('/master/clients?' + params, { signal });
+}
+
+export async function fetchMasterStats(period: StatsPeriod, signal?: AbortSignal): Promise<MasterStatsDto> {
+	if (isMockMode) return mockMasterStats(period);
+	const raw = await request<{
+		fromUtc: string | null;
+		toUtc: string | null;
+		completedTotalPrice: number;
+		completedByDeviceType: { type: string; count: number }[];
+	}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`, { signal });
+
+	return {
+		repairsByType: Object.fromEntries(
+			raw.completedByDeviceType.map((item) => [item.type, item.count])
+		),
+		completedSum: Number(raw.completedTotalPrice),
+		completedCount: raw.completedByDeviceType.reduce((sum, item) => sum + item.count, 0)
+	};
 }
 
 /** Demo data in the mockup's spirit: October 2026, mixed device types. */
@@ -616,6 +601,11 @@ async function mockMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
 
 // ─── Public price + order flow (cards 3, 7, 8) ──────────────────────────────
 
+export async function fetchMyProfile(): Promise<{ name: string; phone: string | null }> {
+	if (isMockMode) return accountMock.user;
+	return request('/me');
+}
+
 export async function fetchServices(): Promise<ServiceDto[]> {
 	if (isMockMode) return mockServices.filter((service) => service.isActive);
 	return (await request<Record<string, unknown>[]>('/services')).map(asService);
@@ -630,6 +620,7 @@ export function asFrontendOrderDetail(order: BackendOrderDetailDto): RepairOrder
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber ?? order.id,
+		clientId: order.client?.id ?? null,
 		clientName: order.client?.name ?? order.contactName ?? null,
 		deviceName: [order.device.manufacturer, order.device.model].filter(Boolean).join(' '),
 		serviceName: order.services.map((service) => service.name).join(', ') || null,
@@ -662,6 +653,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<CreateOr
 		orders.unshift({
 			id: orderId,
 			orderNumber,
+			clientId: null,
 			clientName: payload.name,
 			deviceName: `${payload.deviceManufacturer} ${payload.deviceModel}`.trim(),
 			serviceName: selectedServices.map((service) => serviceMeta(service.name).displayName).join(', ') || 'Диагностика',
@@ -773,11 +765,11 @@ function mapMeOrder(raw: BackendOrderListItemLike): AccountOrderDto {
 		clientName: null,
 		clientPhone: null,
 		device: [raw.device.manufacturer, raw.device.model].filter(Boolean).join(' '),
-		repair: 'Диагностика',
+		repair: raw.serviceNames.join(', ') || 'Замена / ремонт',
 		createdAt: raw.createdAt,
 		orderNumber: raw.orderNumber ?? raw.id,
 		status: (raw.status as AccountOrderDto['status']) ?? 'Ready',
-		price: 0,
+		price: raw.totalPrice,
 		expectedReady: null,
 		timeline: (raw.statusTimeline ?? []).map((history) => ({
 			label: history.statusName || statusLabels[history.status],
@@ -787,6 +779,8 @@ function mapMeOrder(raw: BackendOrderListItemLike): AccountOrderDto {
 }
 
 interface BackendOrderListItemLike {
+	serviceNames: string[];
+	totalPrice: number;
 	id: string;
 	orderNumber: string;
 	status: string | null;
@@ -796,21 +790,20 @@ interface BackendOrderListItemLike {
 }
 
 /** Orders of the signed-in client (mock mode: the demo account from the mockup). */
-export async function fetchMyOrders(): Promise<AccountOrderDto[]> {
+export async function* fetchMyOrderPages(signal: AbortSignal) {
 	if (isMockMode) {
 		await delay();
-		return accountMock.orders.map((order, index) => ({
+		yield accountMock.orders.map((order, index) => ({
 			...order,
 			orderNumber: `З-${String(1048 - index).padStart(6, '0')}`,
 			timeline: [...order.timeline]
 		}));
+		return;
 	}
 
-	const items = await request<BackendOrderListItemLike[]>('/me/orders');
-	// Без прогрева деталей каждой строки: карточка запрашивает деталь при
-	// открытии — страница из 25 заявок не тратит квоту деталей (nginx 30/мин
-	// на /orders/{id}) и не ловит 429 на чтении списков.
-	return items.map(mapMeOrder);
+	for await (const batch of fetchPages<BackendOrderListItemLike>('/me/orders', signal)) {
+		yield batch.map(mapMeOrder);
+	}
 }
 
 /** Проверка перед success-экраном: заявка доступна клиенту и активирована
@@ -833,14 +826,11 @@ export async function fetchMyOrderById(id: string): Promise<AccountOrderDto> {
 		return { ...order, orderNumber: `З-${String(1048).padStart(6, '0')}`, timeline: [...order.timeline] };
 	}
 	const detail = await request<BackendOrderDetailDto>(`/me/orders/${encodeURIComponent(id)}`);
-	const mapped = mapMeOrder({ id: detail.id, orderNumber: detail.orderNumber, status: detail.status, device: detail.device, createdAt: detail.createdAt, statusTimeline: detail.statusTimeline });
-	mapped.repair = detail.services.map((service) => service.name).join(', ') || 'Замена / ремонт';
-	mapped.price = Number(detail.totalPrice);
+	const mapped = mapMeOrder({
+		...detail,
+		serviceNames: detail.services.map((service) => service.name)
+	});
 	mapped.clientName = detail.client?.name ?? detail.contactName ?? null;
 	mapped.clientPhone = detail.client?.phone ?? null;
-	mapped.timeline = detail.statusTimeline.map((history) => ({
-		label: history.statusName || statusLabels[history.status],
-		at: new Date(history.changedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
-	}));
 	return mapped;
 }

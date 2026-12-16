@@ -20,6 +20,7 @@ public class MessengerBindingConfiguration : IEntityTypeConfiguration<MessengerB
         builder.HasIndex(x => new { x.Phone, x.LinkedAt });
         builder.HasIndex(x => x.OrderId);
         builder.HasIndex(x => x.AccountId);
+        builder.HasIndex(x => new { x.Channel, x.RecipientId });
         builder.HasOne<RepairOrder>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Account>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
         builder.ToTable(t => t.HasCheckConstraint("CK_messenger_binding_owner",

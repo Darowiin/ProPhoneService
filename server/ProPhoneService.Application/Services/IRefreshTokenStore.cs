@@ -8,11 +8,11 @@ public interface IRefreshTokenStore
     /// <summary>
     /// Выдать refresh-токен для аккаунта с указанным сроком жизни
     /// </summary>
-    string Issue(Guid accountId, DateTimeOffset expiresAtUtc);
+    string Issue(Guid accountId, DateTimeOffset expiresAtUtc, int sessionVersion = 0);
 
     /// <summary>
-    /// Погасить токен (ротация) и вернуть идентификатор аккаунта;
+    /// Погасить токен (ротация) и вернуть данные сессии;
     /// <c>null</c>, если токен не найден, уже погашен (повторное использование) или истёк
     /// </summary>
-    Guid? TryConsume(string? token);
+    RefreshTokenSession? TryConsume(string? token);
 }

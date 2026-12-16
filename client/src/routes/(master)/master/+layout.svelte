@@ -1,11 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import { showToast } from '#lib/components/toast.svelte.ts';
 	import { theme } from '#lib/theme/theme.svelte.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { session } from '#lib/auth/session.svelte.ts';
-	import { masterProfile, workshop } from '../../../mocks/db.ts';
+	import { workshop } from '../../../mocks/db.ts';
 
 	// Sprint-2 card 2: master endpoints answer 403 for clients and 401 for
 	// guests — guard before the first request fires.
@@ -16,7 +17,7 @@
 			return;
 		}
 		if (session.role !== 'Master') {
-			showToast('Раздел доступен только мастеру. Войдите под аккаунтом мастера.');
+			untrack(() => showToast('Раздел доступен только мастеру. Войдите под аккаунтом мастера.'));
 			goto('/');
 		}
 	});
@@ -25,19 +26,18 @@
 
 	const navItems = [
 		{ id: 'orders', label: 'Заявки', href: '/master/orders' },
-		{ id: 'clients', label: 'Клиенты', href: null },
+		{ id: 'clients', label: 'Клиенты', href: '/master/clients' },
 		{ id: 'price', label: 'Прайс-лист', href: '/master/services' },
 		{ id: 'reports', label: 'Отчёты', href: '/master/stats' }
 	];
 
 	// Breadcrumb follows the active section: the orders entry is the fallback.
 	const currentSectionLabel = $derived(
-		navItems.filter((item) => item.href !== null).find((item) => item.href && page.url.pathname.startsWith(item.href))?.label ?? 'Заявки'
+		navItems.find((item) => page.url.pathname.startsWith(item.href))?.label ?? 'Заявки'
 	);
-
-	const ordersCount = 12;
 </script>
 
+{#if session.ready && session.role === 'Master'}
 <div class="workspace">
 	<aside class="sidebar">
 		<div class="sidebar__top">
@@ -48,35 +48,21 @@
 
 		<nav class="sidebar__nav" aria-label="Разделы кабинета">
 			{#each navItems as item (item.id)}
-				{#if item.href}
-					<a
-						class="sidebar__item"
-						class:sidebar__item--active={page.url.pathname.startsWith(item.href)}
-						href={item.href}
-					>
-						{item.label}
-						{#if item.id === 'orders'}
-							<span class="sidebar__count">{ordersCount}</span>
-						{/if}
-					</a>
-				{:else}
-					<button
-						class="sidebar__item"
-						type="button"
-						onclick={() => showToast('Раздел в разработке')}
-					>
-						{item.label}
-					</button>
-				{/if}
+				<a
+					class="sidebar__item"
+					class:sidebar__item--active={page.url.pathname.startsWith(item.href)}
+					href={item.href}
+				>
+					{item.label}
+				</a>
 			{/each}
 		</nav>
 
 		<div class="sidebar__bottom">
 			<a class="sidebar__profile" href="/master/orders">
-				<span class="sidebar__avatar" aria-hidden="true">{masterProfile.initials}</span>
+				<span class="sidebar__avatar" aria-hidden="true">М</span>
 				<span class="sidebar__profile-info">
-					<span class="sidebar__name">{masterProfile.name}</span>
-					<span class="sidebar__role">Владелец · мастер</span>
+					<span class="sidebar__name">Мастер</span>
 				</span>
 			</a>
 			<a class="sidebar__back" href="/">На сайт мастерской ↗</a>
@@ -114,7 +100,7 @@
 						Тёмная
 					</button>
 				</div>
-				<span class="topbar__avatar" aria-hidden="true">{masterProfile.initials}</span>
+				<span class="topbar__avatar" aria-hidden="true">М</span>
 			</div>
 		</header>
 
@@ -123,6 +109,9 @@
 		</main>
 	</div>
 </div>
+{:else if !session.ready}
+	<p role="status">Загружаем кабинет…</p>
+{/if}
 <Toast />
 
 <style>
@@ -194,18 +183,6 @@
 		color: var(--accent);
 	}
 
-	.sidebar__count {
-		font-size: 12px;
-		background: var(--bg);
-		border-radius: 999px;
-		padding: 2px 8px;
-	}
-
-	.sidebar__item--active .sidebar__count {
-		background: var(--accent);
-		color: #ffffff;
-	}
-
 	.sidebar__bottom {
 		margin-top: auto;
 		display: flex;
@@ -243,11 +220,6 @@
 	.sidebar__name {
 		font-size: 13px;
 		font-weight: 500;
-	}
-
-	.sidebar__role {
-		font-size: 11px;
-		color: var(--muted);
 	}
 
 	.sidebar__back {

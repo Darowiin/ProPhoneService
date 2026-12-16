@@ -1,3 +1,4 @@
+using ProPhoneService.Infrastructure.EfCore.Notifications;
 using Microsoft.AspNetCore.Mvc;
 using ProPhoneService.Application.Contracts;
 using ProPhoneService.Application.Services;
@@ -11,12 +12,13 @@ namespace ProPhoneService.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth")]
-public class AuthController(AuthService authService, AuthOptions authOptions) : ControllerBase
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public class AuthController(AuthService authService, AuthOptions authOptions, VkProfileResolver profiles) : ControllerBase
 {
     /// <summary>
     /// Запросить одноразовый код через VK
     /// </summary>
-    /// <param name="request">Телефон для получения кода</param>
+    /// <param name="request">Номер заявки, VK ID или телефон ранее привязанного аккаунта</param>
     [HttpPost("request-code")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -25,16 +27,20 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
         [FromBody] RequestCodeRequest request,
         CancellationToken cancellationToken = default)
     {
-        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken);
+        var vkUserId = await profiles.ResolveAsync(request.VkUserId, cancellationToken);
+        if (request.VkUserId is not null && vkUserId is null)
+            return Problem(statusCode: 400, detail: "Проверьте VK ID, короткое имя или ссылку на профиль.");
+
+        var outcome = await authService.RequestCodeAsync(request.Phone, cancellationToken, request.OrderId, vkUserId);
 
         return MapOutcome(outcome);
     }
 
     /// <summary>
-    /// Подтвердить телефон кодом: верный код - создаются аккаунт и клиент (если аккаунта ещё нет),
+    /// Подтвердить заявку или вход кодом VK: для новой привязки создаётся аккаунт,
     /// выдаются access и refresh-токены (refresh - HttpOnly cookie)
     /// </summary>
-    /// <param name="request">Телефон и код</param>
+    /// <param name="request">Идентификатор запроса и код VK</param>
     [HttpPost("confirm")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -45,7 +51,11 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
     {
         try
         {
-            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken);
+            var vkUserId = await profiles.ResolveAsync(request.VkUserId, cancellationToken);
+            if (request.VkUserId is not null && vkUserId is null)
+                return Problem(statusCode: 400, detail: "Проверьте VK ID, короткое имя или ссылку на профиль.");
+
+            var outcome = await authService.ConfirmAsync(request.Phone, request.Code, cancellationToken, request.OrderId, vkUserId, request.ReplaceRecoveryCode);
             return HandleSession(outcome);
         }
         catch (ConcurrencyConflictException)
@@ -99,7 +109,7 @@ public class AuthController(AuthService authService, AuthOptions authOptions) : 
             outcome.Tokens.ClientId,
             outcome.Tokens.Role,
             outcome.Tokens.AccessToken,
-            outcome.Tokens.AccessTokenExpiresAtUtc));
+            outcome.Tokens.AccessTokenExpiresAtUtc) { RecoveryCode = outcome.RecoveryCode });
     }
 
     private void SetRefreshCookie(string refreshToken)

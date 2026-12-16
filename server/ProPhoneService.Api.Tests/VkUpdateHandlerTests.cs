@@ -27,6 +27,8 @@ public class VkUpdateHandlerTests
                 AccountId = Guid.NewGuid(), Channel = MessengerChannel.Vk, ExpiresAt = TimeProvider.System.GetUtcNow().UtcDateTime.AddMinutes(ConfirmationRules.LifetimeMinutes) });
         repo.Setup(x => x.TryBindAsync(It.IsAny<string>(), MessengerChannel.Vk, "42", It.IsAny<DateTime>(),
             It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        repo.Setup(x => x.GetByRecipientAsync("42", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
         var notifier = new Mock<INotifier>();
         notifier.Setup(x => x.SendAsync(It.IsAny<MessengerChannel>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);

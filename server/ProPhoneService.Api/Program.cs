@@ -86,15 +86,15 @@ builder.Services.AddOptions<WorkshopOptions>()
 
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<WorkshopOptions>>().Value);
 
-// Ключ подписи JWT - только в окружении; в Development - fallback-ключ
+// Каждое окружение должно явно задать свой ключ подписи JWT
 var jwtKey = builder.Configuration["Jwt:Key"];
-if (string.IsNullOrWhiteSpace(jwtKey) && !builder.Environment.IsDevelopment())
+if (string.IsNullOrWhiteSpace(jwtKey))
 {
     throw new InvalidOperationException("Jwt:Key не задана; задайте Jwt__Key в окружении");
 }
-if (string.IsNullOrWhiteSpace(jwtKey))
+if (jwtKey.Trim() is "dev-only-signing-key-not-for-production" or "change-me-32-chars-minimum-secret")
 {
-    jwtKey = "dev-only-signing-key-not-for-production";
+    throw new InvalidOperationException("Jwt:Key содержит опубликованный шаблонный ключ; задайте новый случайный ключ");
 }
 if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
 {
@@ -134,6 +134,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal!;
+                var version = principal.FindFirst(AuthClaims.SessionVersion)?.Value ?? "0";
+                var accounts = context.HttpContext.RequestServices.GetRequiredService<ProPhoneService.Domain.Repositories.IAccountRepository>();
+                if (!Guid.TryParse(principal.FindFirst(AuthClaims.Subject)?.Value, out var accountId)
+                    || !int.TryParse(version, out var expected)
+                    || !await accounts.IsSessionCurrentAsync(accountId, expected, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("Сессия завершена");
+                }
+            },
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = jwtOptions.Issuer,

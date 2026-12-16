@@ -19,23 +19,35 @@ public class MessengerBindingRepository(ProPhoneServiceDbContext context)
 
     /// <inheritdoc />
     public Task<MessengerBinding?> GetByPhoneAsync(string phone, CancellationToken cancellationToken = default) =>
-        Set
-            .AsNoTracking()
-            .Where(x => x.Channel == MessengerChannel.Vk && x.Phone == phone && x.RecipientId != null && x.LinkedAt != null)
-            .OrderByDescending(x => x.AccountId != null)
-                .ThenByDescending(x => x.LinkedAt)
-                    .ThenByDescending(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        CurrentAccountBindings()
+            .FirstOrDefaultAsync(x => x.Phone == phone
+                && Context.Set<Account>().Any(account => account.Id == x.AccountId
+                    && Context.Set<Client>().Any(client => client.Id == account.ClientId && client.Phone == phone)),
+                cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MessengerBinding>> GetByRecipientAsync(string recipientId,
+        CancellationToken cancellationToken = default) =>
+        await CurrentAccountBindings()
+            .Where(x => x.RecipientId == recipientId)
+            .Take(2)
+            .ToListAsync(cancellationToken);
 
     /// <inheritdoc />
     public Task<MessengerBinding?> GetByClientIdAsync(Guid clientId, CancellationToken cancellationToken = default) =>
-        Set
-            .AsNoTracking()
-            .Where(x => x.Channel == MessengerChannel.Vk && x.RecipientId != null && x.LinkedAt != null
-                && x.AccountId != null && Context.Set<Account>().Any(a => a.Id == x.AccountId && a.ClientId == clientId))
-            .OrderByDescending(x => x.LinkedAt)
-                .ThenByDescending(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        CurrentAccountBindings()
+            .FirstOrDefaultAsync(x => Context.Set<Account>().Any(a => a.Id == x.AccountId && a.ClientId == clientId),
+                cancellationToken);
+
+    private IQueryable<MessengerBinding> CurrentAccountBindings()
+    {
+        var linked = Set.AsNoTracking().Where(x => x.Channel == MessengerChannel.Vk
+            && x.AccountId != null && x.RecipientId != null && x.LinkedAt != null);
+
+        return linked.Where(x => x.Id == linked.Where(other => other.AccountId == x.AccountId)
+            .OrderByDescending(other => other.LinkedAt).ThenByDescending(other => other.Id)
+            .Select(other => other.Id).First());
+    }
 
     /// <inheritdoc />
     public Task<MessengerBinding?> GetByOrderAsync(Guid orderId, CancellationToken cancellationToken = default) =>
@@ -60,15 +72,22 @@ public class MessengerBindingRepository(ProPhoneServiceDbContext context)
             return false;
         }
 
-        // Защищаем контакт от перепривязки через новую гостевую заявку с чужим телефоном
-        await Context.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({binding.Phone}, 1))", cancellationToken);
-
-        var existing = await GetByPhoneAsync(binding.Phone, cancellationToken);
-
-        if (binding.AccountId is null && existing is not null && (existing.Channel != channel || existing.RecipientId != recipientId))
+        if (binding.AccountId is { } accountId)
         {
-            return false;
+            // Тот же получатель сериализован с подтверждением, которое может создать аккаунт.
+            await Context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({recipientId}, 0))", cancellationToken);
+            await Context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({accountId.ToString()}, 1))", cancellationToken);
+
+            var linkedToAnotherOwner = await CurrentAccountBindings().AnyAsync(x =>
+                (x.AccountId == accountId && x.RecipientId != recipientId)
+                || (x.AccountId != accountId && x.RecipientId == recipientId), cancellationToken);
+
+            if (linkedToAnotherOwner)
+            {
+                return false;
+            }
         }
 
         var changed = await Set.Where(x => x.TokenHash == tokenHash && x.Channel == channel

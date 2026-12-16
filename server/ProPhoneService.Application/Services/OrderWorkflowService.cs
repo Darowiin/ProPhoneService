@@ -23,7 +23,7 @@ public class OrderWorkflowService(
     /// <param name="visitFrom">Начало диапазона по желаемой дате визита (UTC, необязательно)</param>
     /// <param name="visitTo">Конец диапазона по желаемой дате визита (UTC, включительно, необязательно)</param>
     /// <param name="page">Номер страницы (с 1)</param>
-    public async Task<IReadOnlyList<RepairOrderListItemDto>> GetPageAsync(
+    public async Task<IReadOnlyList<MasterOrderListItemDto>> GetPageAsync(
         RepairStatus? status,
         DateTime? visitFrom,
         DateTime? visitTo,
@@ -43,7 +43,7 @@ public class OrderWorkflowService(
             take: OrderPaging.PageSize,
             cancellationToken);
 
-        return mapper.Map<IReadOnlyList<RepairOrderListItemDto>>(orders);
+        return mapper.Map<IReadOnlyList<MasterOrderListItemDto>>(orders);
     }
 
     /// <summary>

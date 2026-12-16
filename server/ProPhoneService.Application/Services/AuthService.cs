@@ -31,30 +31,14 @@ public class AuthService(
     /// <summary>
     /// Запросить код через подтверждённую привязку VK с ограничением частоты
     /// </summary>
-    public async Task<AuthOutcome> RequestCodeAsync(string? phone, CancellationToken cancellationToken = default,
-        Guid? orderId = null)
-    {
-        if (!PhoneNormalizer.TryNormalize(phone, out var normalized))
-        {
-            return InvalidPhone();
-        }
+    public Task<AuthOutcome> RequestCodeAsync(string? phone, CancellationToken cancellationToken = default,
+        Guid? orderId = null, string? vkUserId = null) =>
+        ExecuteForBindingAsync(phone, orderId, vkUserId,
+            binding => RequestCodeCoreAsync(binding, cancellationToken), cancellationToken);
 
-        return await authCodeRepository.ExecuteForPhoneAsync(normalized,
-            () => RequestCodeCoreAsync(normalized, orderId, cancellationToken), cancellationToken);
-    }
-
-    private async Task<AuthOutcome> RequestCodeCoreAsync(string phone, Guid? orderId, CancellationToken ct)
+    private async Task<AuthOutcome> RequestCodeCoreAsync(MessengerBinding binding, CancellationToken ct)
     {
-        var binding = orderId.HasValue
-            ? await bindings.GetByOrderAsync(orderId.Value, ct)
-            : await bindings.GetByPhoneAsync(phone, ct);
         var now = timeProvider.GetUtcNow().UtcDateTime;
-
-        if (binding is null || binding.Phone != phone || binding.Channel != MessengerChannel.Vk
-            || binding.RecipientId is null || binding.LinkedAt is null)
-        {
-            return AuthOutcome.Failure(400, "VK не привязан", "Сначала откройте диалог VK по ссылке из заявки");
-        }
 
         if (binding.OrderId is { } pendingId)
         {
@@ -66,7 +50,7 @@ public class AuthService(
             }
         }
 
-        var authCode = await authCodeRepository.GetByPhoneAsync(phone, ct);
+        var authCode = await authCodeRepository.GetByBindingIdAsync(binding.Id, ct);
 
         if (authCode?.LockedUntil > now)
         {
@@ -79,12 +63,12 @@ public class AuthService(
         }
 
         var code = GenerateCode();
-        await notifier.SendAsync(MessengerChannel.Vk, binding.RecipientId,
+        await notifier.SendAsync(MessengerChannel.Vk, binding.RecipientId!,
             NotificationMessages.ConfirmationCode(code), ct);
 
         if (authCode is null)
         {
-            authCode = new AuthCode { Id = Guid.NewGuid(), Phone = phone, Code = code };
+            authCode = new AuthCode { Id = Guid.NewGuid(), Phone = binding.Phone, BindingId = binding.Id, Code = code };
             await authCodeRepository.AddAsync(authCode, ct);
         }
         else
@@ -93,7 +77,6 @@ public class AuthService(
         }
 
         authCode.Code = code;
-        authCode.BindingId = binding.Id;
         authCode.ExpiresAt = now.AddMinutes(ConfirmationRules.LifetimeMinutes);
         authCode.CreatedAt = now;
         authCode.FailedAttempts = 0;
@@ -106,22 +89,18 @@ public class AuthService(
     /// <summary>
     /// Погасить код, активировать связанную заявку и выдать сессию аккаунта
     /// </summary>
-    public async Task<AuthOutcome> ConfirmAsync(string? phone, string? code, CancellationToken cancellationToken = default)
+    public async Task<AuthOutcome> ConfirmAsync(string? phone, string? code, CancellationToken cancellationToken = default,
+        Guid? orderId = null, string? vkUserId = null, bool replaceRecoveryCode = false)
     {
-        if (!PhoneNormalizer.TryNormalize(phone, out var normalized))
-        {
-            return InvalidPhone();
-        }
-
         if (string.IsNullOrWhiteSpace(code))
         {
             return AuthOutcome.Failure(400, "Код не введён", "Введите код из сообщения VK");
         }
 
-        var outcome = await authCodeRepository.ExecuteForPhoneAsync(normalized,
-            () => ConfirmCoreAsync(normalized, code.Trim(), cancellationToken), cancellationToken);
+        var outcome = await ExecuteForBindingAsync(phone, orderId, vkUserId,
+            binding => ConfirmCoreAsync(binding, code.Trim(), replaceRecoveryCode && orderId is null, cancellationToken), cancellationToken);
 
-        // ExecuteForPhoneAsync уже зафиксировал транзакцию с заявкой, аккаунтом и погашенным кодом
+        // Транзакция с заявкой, аккаунтом и погашенным кодом уже зафиксирована.
         if (outcome.ActivatedOrder is not null)
         {
             await statusNotifications.NotifyStatusChangedAsync(outcome.ActivatedOrder, cancellationToken);
@@ -130,9 +109,74 @@ public class AuthService(
         return outcome;
     }
 
-    private async Task<AuthOutcome> ConfirmCoreAsync(string phone, string code, CancellationToken ct)
+    private async Task<AuthOutcome> ExecuteForBindingAsync(string? phone, Guid? orderId, string? vkUserId,
+        Func<MessengerBinding, Task<AuthOutcome>> operation, CancellationToken ct)
     {
-        var authCode = await authCodeRepository.GetByPhoneAsync(phone, ct);
+        var selectors = (phone is null ? 0 : 1) + (orderId.HasValue ? 1 : 0) + (vkUserId is null ? 0 : 1);
+        if (selectors != 1 || orderId == Guid.Empty)
+        {
+            return AuthOutcome.Failure(400, "Некорректный запрос", "Укажите заявку, VK ID или телефон существующего аккаунта");
+        }
+
+        if (phone is not null)
+        {
+            if (!PhoneNormalizer.TryNormalize(phone, out var normalized))
+            {
+                return InvalidPhone();
+            }
+
+            phone = normalized;
+        }
+
+        if (vkUserId is not null)
+        {
+            if (!long.TryParse(vkUserId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
+            {
+                return AuthOutcome.Failure(400, "Некорректный VK ID", "Укажите числовой ID профиля VK");
+            }
+
+            vkUserId = id.ToString(CultureInfo.InvariantCulture);
+        }
+
+        async Task<MessengerBinding?> FindBindingAsync()
+        {
+            if (orderId is { } pendingId)
+            {
+                return await bindings.GetByOrderAsync(pendingId, ct);
+            }
+
+            if (vkUserId is { } recipientId)
+            {
+                var matches = await bindings.GetByRecipientAsync(recipientId, ct);
+                return matches.Count == 1 ? matches[0] : null;
+            }
+
+            return await bindings.GetByPhoneAsync(phone!, ct);
+        }
+
+        var binding = await FindBindingAsync();
+        if (binding is not { Channel: MessengerChannel.Vk, RecipientId: { } recipient, LinkedAt: not null }
+            || (orderId.HasValue ? binding.OrderId != orderId : binding.AccountId is null))
+        {
+            return MissingBinding();
+        }
+
+        return await authCodeRepository.ExecuteForRecipientAsync(recipient, async () =>
+        {
+            // После ожидания блокировки заявка уже могла быть подтверждена, а привязка измениться.
+            var current = await FindBindingAsync();
+            return current is not null && current.Id == binding.Id && current.RecipientId == recipient
+                ? await operation(current)
+                : MissingBinding();
+        }, ct);
+    }
+
+    private static AuthOutcome MissingBinding() =>
+        AuthOutcome.Failure(400, "VK не привязан", "Проверьте данные или откройте VK по ссылке из заявки");
+
+    private async Task<AuthOutcome> ConfirmCoreAsync(MessengerBinding binding, string code, bool replaceRecoveryCode, CancellationToken ct)
+    {
+        var authCode = await authCodeRepository.GetByBindingIdAsync(binding.Id, ct);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
         if (authCode is null)
@@ -166,51 +210,45 @@ public class AuthService(
                 "Проверьте код из сообщения VK");
         }
 
-        var binding = await bindings.GetByIdAsync(authCode.BindingId, ct);
-        if (binding is null || binding.Phone != phone || binding.Channel != MessengerChannel.Vk
-            || binding.RecipientId is null || binding.LinkedAt is null)
-        {
-            return AuthOutcome.Failure(400, "Привязка отсутствует", "Повторите привязку VK");
-        }
-
         RepairOrder? pending = null;
         if (binding.OrderId is { } orderId)
         {
             pending = await orderRepository.GetWithDetailsAsync(orderId, ct);
 
-            if (pending is null || pending.ContactPhone != phone || pending.Status != RepairStatus.PendingContact
+            if (pending is null || pending.ContactPhone != binding.Phone || pending.Status != RepairStatus.PendingContact
                 || pending.CreatedAt.AddMinutes(ConfirmationRules.LifetimeMinutes) <= now)
             {
                 return AuthOutcome.Failure(400, "Срок подтверждения истёк", "Оформите новую заявку");
             }
         }
 
-        Account? account;
-        Client? client;
-        if (binding.AccountId is { } boundAccountId)
+        var accountId = binding.AccountId;
+        if (pending is not null)
+        {
+            var matches = await bindings.GetByRecipientAsync(binding.RecipientId!, ct);
+            if (matches.Count > 1)
+            {
+                return AuthOutcome.Failure(409, "VK привязан к нескольким аккаунтам", "Обратитесь в мастерскую");
+            }
+
+            accountId = matches.SingleOrDefault()?.AccountId;
+        }
+
+        Account? account = null;
+        Client? client = null;
+        if (accountId is { } boundAccountId)
         {
             account = await accountRepository.GetByIdAsync(boundAccountId, ct);
             client = account is null ? null : await clientRepository.GetByIdAsync(account.ClientId, ct);
 
-            if (account is null || client is null || (!string.IsNullOrWhiteSpace(client.Phone) && client.Phone != phone))
+            if (account is null || client is null)
             {
                 return AuthOutcome.Failure(403, "Нет доступа", "Привязка не соответствует аккаунту");
             }
-
-            if (string.IsNullOrWhiteSpace(client.Phone))
-            {
-                client.Phone = phone;
-            }
         }
-        else
+        else if (pending is null)
         {
-            client = await clientRepository.GetByPhoneAsync(phone, ct);
-            account = client is null ? null : await accountRepository.GetByClientIdAsync(client.Id, ct);
-        }
-
-        if (account is null && pending is null)
-        {
-            return AuthOutcome.Failure(400, "Аккаунт не найден", "Сначала оформите и подтвердите заявку");
+            return MissingBinding();
         }
 
         if (account?.Role == AccountRole.Master
@@ -219,9 +257,28 @@ public class AuthService(
             return AuthOutcome.Failure(403, "Нет доступа", "Для мастера требуется настроенная привязка VK");
         }
 
+        MessengerBinding? accountBinding = null;
+        if (account is null)
+        {
+            accountBinding = await bindings.GetByIdAsync(binding.Id, ct);
+            if (accountBinding is null)
+            {
+                return MissingBinding();
+            }
+        }
+
         if (client is null)
         {
-            client = new Client { Id = Guid.NewGuid(), Name = pending?.ContactName ?? phone, Phone = phone };
+            await clientRepository.LockPhoneAsync(binding.Phone, ct);
+            var existingClient = await clientRepository.GetByPhoneAsync(binding.Phone, ct);
+
+            client = new Client
+            {
+                Id = Guid.NewGuid(),
+                Name = pending?.ContactName ?? binding.Phone,
+                Phone = existingClient is null ? binding.Phone : null,
+            };
+
             await clientRepository.AddAsync(client, ct);
         }
         else if (string.IsNullOrWhiteSpace(client.Name) && !string.IsNullOrWhiteSpace(pending?.ContactName))
@@ -229,10 +286,12 @@ public class AuthService(
             client.Name = pending.ContactName;
         }
 
-        if (account is null)
+        if (accountBinding is not null)
         {
             account = new Account { Id = Guid.NewGuid(), ClientId = client.Id };
             await accountRepository.AddAsync(account, ct);
+            accountBinding.OrderId = null;
+            accountBinding.AccountId = account.Id;
         }
 
         if (pending is not null)
@@ -240,12 +299,16 @@ public class AuthService(
             pending.ConfirmClient(client.Id);
         }
 
-        binding.OrderId = null;
-        binding.AccountId = account.Id;
+        string? recoveryCode = null;
+        if (account!.Role == AccountRole.Client && (account.RecoveryCodeHash is null || replaceRecoveryCode))
+        {
+            recoveryCode = RecoveryCode.Issue(account);
+        }
+
         authCodeRepository.Remove(authCode);
         await clientRepository.SaveChangesAsync(ct);
 
-        return AuthOutcome.Success(IssueTokens(account.Id, client.Id, account.Role, now), pending);
+        return AuthOutcome.Success(IssueTokens(account, now), pending) with { RecoveryCode = recoveryCode };
     }
 
     private static AuthOutcome InvalidPhone() =>
@@ -262,24 +325,22 @@ public class AuthService(
             return AuthOutcome.Failure(401, "Refresh-токен отсутствует", "Войдите заново");
         }
 
-        var accountId = refreshStore.TryConsume(refreshToken);
-        if (accountId is null)
+        var session = refreshStore.TryConsume(refreshToken);
+        if (session is null)
         {
             return AuthOutcome.Failure(401, "Недействительный refresh-токен", "Войдите заново");
         }
 
-        var account = await accountRepository.GetByIdAsync(accountId.Value, cancellationToken);
+        var account = await accountRepository.GetByIdAsync(session.AccountId, cancellationToken);
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
-        return account is null
+        return account is null || account.SessionVersion != session.SessionVersion
             ? AuthOutcome.Failure(401, "Недействительный refresh-токен", "Войдите заново")
-            : AuthOutcome.Success(IssueTokens(account.Id, account.ClientId, account.Role, nowUtc));
+            : AuthOutcome.Success(IssueTokens(account, nowUtc));
     }
 
     private (string AccessToken, DateTime ExpiresAtUtc) IssueAccessToken(
-        Guid accountId,
-        Guid clientId,
-        AccountRole role,
+        Account account,
         DateTime nowUtc)
     {
         var expiresAt = nowUtc.AddMinutes(authOptions.AccessTokenLifetimeMinutes);
@@ -292,9 +353,10 @@ public class AuthService(
             audience: jwtOptions.Audience,
             claims:
             [
-                new Claim(AuthClaims.Subject, accountId.ToString()),
-                new Claim(AuthClaims.ClientId, clientId.ToString()),
-                new Claim(AuthClaims.Role, role.ToString()),
+                new Claim(AuthClaims.Subject, account.Id.ToString()),
+                new Claim(AuthClaims.ClientId, account.ClientId.ToString()),
+                new Claim(AuthClaims.Role, account.Role.ToString()),
+                new Claim(AuthClaims.SessionVersion, account.SessionVersion.ToString(CultureInfo.InvariantCulture)),
             ],
             expires: expiresAt,
             signingCredentials: credentials);
@@ -302,14 +364,13 @@ public class AuthService(
         return (new JwtSecurityTokenHandler().WriteToken(token), expiresAt);
     }
 
-    private AuthTokens IssueTokens(Guid accountId, Guid clientId, AccountRole role, DateTime nowUtc)
+    private AuthTokens IssueTokens(Account account, DateTime nowUtc)
     {
-        var (accessToken, expiresAt) = IssueAccessToken(accountId, clientId, role, nowUtc);
-        var refreshToken = refreshStore.Issue(
-            accountId,
-            timeProvider.GetUtcNow().AddDays(authOptions.RefreshTokenLifetimeDays));
+        var (accessToken, expiresAt) = IssueAccessToken(account, nowUtc);
+        var refreshToken = refreshStore.Issue(account.Id,
+            timeProvider.GetUtcNow().AddDays(authOptions.RefreshTokenLifetimeDays), account.SessionVersion);
 
-        return new AuthTokens(accountId, clientId, role, accessToken, expiresAt, refreshToken);
+        return new AuthTokens(account.Id, account.ClientId, account.Role, accessToken, expiresAt, refreshToken);
     }
 
     private static string GenerateCode()

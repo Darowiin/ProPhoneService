@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MessengerBindingService>();
         services.AddScoped<IVkUpdateHandler, VkUpdateHandler>();
         services.AddScoped<MasterAccountSeeder>();
+        services.AddScoped<ClientService>();
         services.AddScoped<StatisticsService>();
         services.AddScoped<StatusNotificationService>();
         services.AddSingleton(TimeProvider.System);

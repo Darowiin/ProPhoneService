@@ -25,9 +25,9 @@ public class OrdersController(OrderWorkflowService ordersService, OrderCreationS
     /// <param name="page">Номер страницы, начиная с 1 (по умолчанию 1)</param>
     [Authorize(Roles = nameof(AccountRole.Master))]
     [HttpGet]
-    [ProducesResponseType<IReadOnlyList<RepairOrderListItemDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<IReadOnlyList<MasterOrderListItemDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<IReadOnlyList<RepairOrderListItemDto>>> GetPage(
+    public async Task<ActionResult<IReadOnlyList<MasterOrderListItemDto>>> GetPage(
         [FromQuery] RepairStatus? status = null,
         [FromQuery] DateTimeOffset? visitFrom = null,
         [FromQuery] DateTimeOffset? visitTo = null,

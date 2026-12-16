@@ -5,15 +5,13 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { session } from '#lib/auth/session.svelte.ts';
 	import { showToast } from '#lib/components/toast.svelte.ts';
-	import { fetchMyOrders, fetchMyOrderById, type AccountOrderDto } from '../../../services/api.ts';
+	import { fetchMyOrderPages, fetchMyProfile, type AccountOrderDto } from '../../../services/api.ts';
 
-	// The API session carries only email/role; the display name and phone come
-	// from the client record attached to the first fetched order detail.
 	let profileName = $state<string | null>(null);
 	let profilePhone = $state<string | null>(null);
 
 	const ready = $derived(session.ready && !!session.user);
-	const displayName = $derived(profileName ?? session.user?.phone ?? '');
+	const displayName = $derived(profileName?.trim() || (session.role === 'Master' ? 'Мастер' : 'Клиент'));
 	const contactText = $derived(profilePhone ?? session.user?.phone ?? '');
 
 	let orders = $state<AccountOrderDto[]>([]);
@@ -49,33 +47,49 @@
 			.join('');
 	}
 
+	async function loadOrders(signal: AbortSignal) {
+		try {
+			for await (const batch of fetchMyOrderPages(signal)) {
+				if (signal.aborted) return;
+				orders.push(...batch);
+			}
+		} catch {
+			if (!signal.aborted) loadError = true;
+		} finally {
+			if (!signal.aborted) loading = false;
+		}
+	}
+
 	$effect(() => {
 		if (!session.ready) return;
 		if (!session.user) {
 			goto('/login?next=/account');
 			return;
 		}
-		fetchMyOrders()
-			.then((list) => (orders = list))
-			.catch(() => {
-				loadError = true;
-				showToast('Не удалось загрузить ремонты. Попробуйте обновить страницу.', 'error');
-			})
-			.finally(() => (loading = false));
+
+		const controller = new AbortController();
+		orders = [];
+		loading = true;
+		loadError = false;
+		void loadOrders(controller.signal);
+		return () => controller.abort();
 	});
 
-	// Fill name/phone from the first order's client record (one extra request).
 	$effect(() => {
-		const first = orders[0];
-		if (!first || profileName) return;
-		fetchMyOrderById(first.id)
-			.then((detail) => {
-				profileName = detail.clientName ?? null;
-				profilePhone = detail.clientPhone ?? null;
+		if (!ready) return;
+		let cancelled = false;
+
+		fetchMyProfile()
+			.then((profile) => {
+				if (cancelled) return;
+				profileName = profile.name;
+				profilePhone = profile.phone;
 			})
 			.catch(() => {
-				// profile stays on the email fallback
+				if (!cancelled) showToast('Не удалось загрузить профиль.', 'error');
 			});
+
+		return () => { cancelled = true; };
 	});
 
 	async function signOut(): Promise<void> {
@@ -92,13 +106,13 @@
 		<div class="account__head">
 			<div>
 				<Eyebrow>Личный кабинет</Eyebrow>
-				<h1 class="account__title">{(profileName ?? displayName).split(/[\s@]/)[0]}, рады вас видеть</h1>
+				<h1 class="account__title">{displayName.split(/[\s@]/)[0]}, рады вас видеть</h1>
 				<p class="account__lead">Ваши устройства, история обращений и всё, что нужно знать о текущем ремонте.</p>
 			</div>
 			<div class="profile">
 				<span class="profile__avatar" aria-hidden="true">{initials(displayName)}</span>
 				<div class="profile__info">
-					<p class="profile__name">{profileName ?? displayName}</p>
+					<p class="profile__name">{displayName}</p>
 					<p class="profile__contact">{contactText}</p>
 				</div>
 				<button class="profile__signout" type="button" onclick={signOut}>Выйти ↗</button>
@@ -113,7 +127,7 @@
 					<a class="current__link" href="/account/{currentRepair.id}">Отслеживать ремонт ↗</a>
 				</div>
 				<p class="current__meta">
-					{currentRepair.expectedReady ? `${currentRepair.expectedReady} · ` : ''}Итоговая цена {priceFormat.format(currentRepair.price)} ₽
+					{currentRepair.expectedReady ? `${currentRepair.expectedReady} · ` : ''}Стоимость {priceFormat.format(currentRepair.price)} ₽
 				</p>
 			</section>
 		{/if}
@@ -128,21 +142,19 @@
 
 		<section class="orders" aria-label="Мои заказы">
 			<h2 class="orders__title">Мои заказы</h2>
-			{#if loading}
+			{#if loading && !orders.length}
 				<div class="skeleton">
 					{#each ['r1', 'r2', 'r3', 'r4'] as row (row)}
 						<div class="skeleton__row"><span class="skeleton__line skeleton__line--lg"></span><span class="skeleton__line"></span></div>
 					{/each}
 				</div>
-			{:else if loadError}
-				<p class="state state--error">Ремонты не загрузились. Обновите страницу.</p>
-			{:else if visible.length === 0}
+			{:else if visible.length === 0 && !loading && !loadError}
 				<div class="empty">
 					<p class="empty__title">Заявок нет</p>
 					<p class="empty__text">Сломался телефон? Оставьте заявку — история появится здесь.</p>
 					<Button href="/request" size="md">Оставить заявку</Button>
 				</div>
-			{:else}
+			{:else if visible.length}
 				<div class="table">
 					<div class="table__head">
 						<span>Устройство / ремонт</span><span>Дата</span><span>Статус</span><span>Цена</span>
@@ -159,6 +171,11 @@
 						</a>
 					{/each}
 				</div>
+			{/if}
+			{#if loadError}
+				<p class="state state--error" role="alert">Не удалось загрузить все заявки. Обновите страницу.</p>
+			{:else if loading && orders.length}
+				<p class="state" role="status">Загружаем остальные заявки…</p>
 			{/if}
 		</section>
 

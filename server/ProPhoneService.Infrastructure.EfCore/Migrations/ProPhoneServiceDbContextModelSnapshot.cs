@@ -39,13 +39,37 @@ namespace ProPhoneService.Infrastructure.EfCore.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<int>("RecoveryAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("recovery_attempts");
+
+                    b.Property<byte[]>("RecoveryCodeHash")
+                        .HasColumnType("bytea")
+                        .HasColumnName("recovery_code_hash");
+
+                    b.Property<byte[]>("RecoveryConfirmationHash")
+                        .HasColumnType("bytea")
+                        .HasColumnName("recovery_confirmation_hash");
+
+                    b.Property<DateTime?>("RecoveryExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recovery_expires_at");
+
                     b.Property<int>("Role")
                         .HasColumnType("integer")
                         .HasColumnName("role");
 
+                    b.Property<int>("SessionVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("session_version");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClientId")
+                        .IsUnique();
+
+                    b.HasIndex("RecoveryCodeHash")
                         .IsUnique();
 
                     b.ToTable("account");
@@ -90,9 +114,7 @@ namespace ProPhoneService.Infrastructure.EfCore.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BindingId");
-
-                    b.HasIndex("Phone")
+                    b.HasIndex("BindingId")
                         .IsUnique();
 
                     b.ToTable("auth_code");
@@ -210,6 +232,8 @@ namespace ProPhoneService.Infrastructure.EfCore.Migrations
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
+
+                    b.HasIndex("Channel", "RecipientId");
 
                     b.HasIndex("Phone", "LinkedAt");
 

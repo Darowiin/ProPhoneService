@@ -73,6 +73,7 @@ public class OrdersEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var repository = new Mock<IRepairOrderRepository>();
                     repository
                         .Setup(r => r.GetPageAsync(
@@ -129,6 +130,17 @@ public class OrdersEndpointTests
     {
         var (oldOrder, oldDevice) = MakeOrderWithDevice(RepairStatus.Created, new DateTime(2026, 10, 1, 10, 0, 0, DateTimeKind.Utc));
         var (newOrder, newDevice) = MakeOrderWithDevice(RepairStatus.InProgress, new DateTime(2026, 10, 3, 10, 0, 0, DateTimeKind.Utc));
+        newOrder.ContactName = "Анна";
+        newOrder.ProblemDescription = "Не заряжается";
+        newOrder.TotalPrice = 1200;
+        var service = new Service { Id = Guid.NewGuid(), Name = "Замена разъёма" };
+        newOrder.Services.Add(new RepairOrderService
+        {
+            RepairOrderId = newOrder.Id,
+            ServiceId = service.Id,
+            Service = service,
+            Price = newOrder.TotalPrice,
+        });
         var source = new OrderSource
         {
             Orders = [oldOrder, newOrder],
@@ -140,11 +152,16 @@ public class OrdersEndpointTests
         var response = await client.GetAsync("/api/orders");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var items = await response.Content.ReadFromJsonAsync<List<RepairOrderListItemDto>>(_jsonOptions);
+        var items = await response.Content.ReadFromJsonAsync<List<MasterOrderListItemDto>>(_jsonOptions);
         Assert.NotNull(items);
         Assert.Equal(2, items.Count);
         // Новые сверху
         Assert.Equal(newOrder.Id, items[0].Id);
+        Assert.Equal(newOrder.ClientId, items[0].ClientId);
+        Assert.Equal("Анна", items[0].ClientName);
+        Assert.Equal("Не заряжается", items[0].ProblemDescription);
+        Assert.Equal(1200m, items[0].TotalPrice);
+        Assert.Equal(service.Name, Assert.Single(items[0].ServiceNames));
         Assert.Equal(RepairStatus.InProgress, items[0].Status);
         Assert.Equal("iPhone 13", items[0].Device.Model);
         Assert.Equal("Apple", items[0].Device.Manufacturer);

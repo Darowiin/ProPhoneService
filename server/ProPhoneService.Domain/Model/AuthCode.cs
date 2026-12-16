@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace ProPhoneService.Domain.Model;
 
 /// <summary>
-/// Одноразовый код подтверждения телефона для входа (доставляется через VK)
+/// Одноразовый код VK для подтверждения заявки или входа
 /// </summary>
 [Table("auth_code")]
 public class AuthCode : IEntity
@@ -17,7 +17,7 @@ public class AuthCode : IEntity
     public required Guid Id { get; set; }
 
     /// <summary>
-    /// Телефон — один активный код на контакт
+    /// Контактный телефон привязки на момент выдачи кода
     /// </summary>
     [Column("phone")]
     public required string Phone { get; set; }

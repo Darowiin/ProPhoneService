@@ -46,11 +46,13 @@ public class AuthEndpointTests
     {
         public long TrustedMasterVkId { get; set; } = 42;
 
+        public bool HasBinding { get; set; } = true;
+
         public List<Client> Clients { get; set; } = [];
 
         public List<Account> Accounts { get; set; } = [];
 
-        // Словарь имитирует хранение по phone (один активный код на адрес)
+        // В этом наборе сценариев создаётся одна привязка VK.
         public Dictionary<string, AuthCode> AuthCodes { get; set; } = [];
 
         public List<(string Target, string Subject, string Text)> Notifications { get; } = [];
@@ -66,6 +68,7 @@ public class AuthEndpointTests
             return new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
             {
                 host.UseSetting("Database:MigrateOnStartup", "false");
+                host.UseSetting("Jwt:Key", TestJwt.Key);
                 host.ConfigureTestServices(services =>
                 {
                     foreach (var order in PendingOrders) order.CreatedAt = _nowUtc.UtcDateTime;
@@ -74,10 +77,15 @@ public class AuthEndpointTests
                         Id = Guid.NewGuid(), TokenHash = "hash", Phone = Phone, Channel = MessengerChannel.Vk,
                         RecipientId = "42", LinkedAt = _nowUtc.UtcDateTime, ExpiresAt = _nowUtc.UtcDateTime.AddMinutes(ConfirmationRules.LifetimeMinutes),
                         OrderId = PendingOrders.FirstOrDefault()?.Id,
-                        AccountId = PendingOrders.Count == 0 ? Accounts.FirstOrDefault()?.Id : null,
+                        AccountId = PendingOrders.Count == 0 ? Accounts.FirstOrDefault()?.Id ?? Guid.NewGuid() : null,
                     };
                     var bindings = new Mock<IMessengerBindingRepository>();
-                    bindings.Setup(x => x.GetByPhoneAsync(Phone, It.IsAny<CancellationToken>())).ReturnsAsync(binding);
+                    bindings.Setup(x => x.GetByPhoneAsync(Phone, It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(() => HasBinding && binding.AccountId.HasValue ? binding : null);
+                    bindings.Setup(x => x.GetByOrderAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync((Guid id, CancellationToken _) => binding.OrderId == id ? binding : null);
+                    bindings.Setup(x => x.GetByRecipientAsync("42", It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(() => binding.AccountId.HasValue ? [binding] : []);
                     bindings.Setup(x => x.GetByIdAsync(binding.Id, It.IsAny<CancellationToken>())).ReturnsAsync(binding);
                     bindings.Setup(x => x.GetByClientIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync(binding);
@@ -89,11 +97,11 @@ public class AuthEndpointTests
 
                     var authCodeRepository = new Mock<IAuthCodeRepository>();
                     authCodeRepository
-                        .Setup(r => r.ExecuteForPhoneAsync(It.IsAny<string>(), It.IsAny<Func<Task<AuthOutcome>>>(), It.IsAny<CancellationToken>()))
+                        .Setup(r => r.ExecuteForRecipientAsync(It.IsAny<string>(), It.IsAny<Func<Task<AuthOutcome>>>(), It.IsAny<CancellationToken>()))
                         .Returns((string _, Func<Task<AuthOutcome>> operation, CancellationToken _) => operation());
                     authCodeRepository
-                        .Setup(r => r.GetByPhoneAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .ReturnsAsync((string phone, CancellationToken _) => AuthCodes.GetValueOrDefault(phone));
+                        .Setup(r => r.GetByBindingIdAsync(binding.Id, It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(() => AuthCodes.GetValueOrDefault(Phone));
 
                     authCodeRepository
                         .Setup(r => r.AddAsync(It.IsAny<AuthCode>(), It.IsAny<CancellationToken>()))
@@ -134,6 +142,8 @@ public class AuthEndpointTests
                         .ReturnsAsync(1);
 
                     var accountRepository = new Mock<IAccountRepository>();
+                    accountRepository.Setup(x => x.IsSessionCurrentAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync((Guid id, int version, CancellationToken _) => Accounts.Any(a => a.Id == id && a.SessionVersion == version));
                     accountRepository
                         .Setup(r => r.GetByClientIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync((Guid clientId, CancellationToken _) =>
@@ -188,14 +198,16 @@ public class AuthEndpointTests
         }
     }
 
-    private static Task<HttpResponseMessage> RequestCode(HttpClient client, string phone)
+    private static Task<HttpResponseMessage> RequestCode(HttpClient client, string? phone = null,
+        Guid? orderId = null, string? vkUserId = null)
     {
-        return client.PostAsJsonAsync("/api/auth/request-code", new { phone });
+        return client.PostAsJsonAsync("/api/auth/request-code", new { phone, orderId, vkUserId });
     }
 
-    private static Task<HttpResponseMessage> Confirm(HttpClient client, string phone, string code)
+    private static Task<HttpResponseMessage> Confirm(HttpClient client, string? phone, string code,
+        Guid? orderId = null, string? vkUserId = null)
     {
-        return client.PostAsJsonAsync("/api/auth/confirm", new { phone, code });
+        return client.PostAsJsonAsync("/api/auth/confirm", new { phone, code, orderId, vkUserId });
     }
 
     [Fact]
@@ -302,9 +314,10 @@ public class AuthEndpointTests
         store.PendingOrders.Add(RepairOrder.CreatePending(
             Guid.NewGuid(), Phone, _nowUtc.UtcDateTime.AddDays(1)));
         using var client = store.CreateFactory().CreateClient();
-        await RequestCode(client, Phone);
+        var orderId = store.PendingOrders.Single().Id;
+        await RequestCode(client, orderId: orderId);
 
-        var response = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        var response = await Confirm(client, null, store.AuthCodes[Phone].Code, orderId: orderId);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
@@ -327,14 +340,14 @@ public class AuthEndpointTests
         store.PendingOrders.Add(RepairOrder.CreatePending(
             Guid.NewGuid(), Phone, _nowUtc.UtcDateTime.AddDays(1)));
         using var client = store.CreateFactory().CreateClient();
-        await RequestCode(client, Phone);
-        var first = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        var orderId = store.PendingOrders.Single().Id;
+        await RequestCode(client, orderId: orderId);
+        var first = await Confirm(client, null, store.AuthCodes[Phone].Code, orderId: orderId);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var firstAuth = await first.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
 
-        // Повторное подтверждение: новый код на тот же phone
-        await RequestCode(client, Phone);
-        var second = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        await RequestCode(client, vkUserId: "42");
+        var second = await Confirm(client, null, store.AuthCodes[Phone].Code, vkUserId: "42");
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         var secondAuth = await second.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
 
@@ -347,17 +360,17 @@ public class AuthEndpointTests
     [Fact]
     public async Task Confirm_NoAccountAndNoPendingOrder_Returns400()
     {
-        var store = new AuthStore();
+        var store = new AuthStore { HasBinding = false };
         using var client = store.CreateFactory().CreateClient();
-        await RequestCode(client, Phone);
 
-        var response = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        var request = await RequestCode(client, Phone);
+        var response = await Confirm(client, Phone, "123456");
 
-        // Вход без заявки не регистрирует: аккаунт и клиент не создаются
+        Assert.Equal(HttpStatusCode.BadRequest, request.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(store.AddedClients);
         Assert.Empty(store.AddedAccounts);
-        Assert.True(store.AuthCodes.ContainsKey(Phone));
+        Assert.Empty(store.AuthCodes);
     }
 
     [Fact]
@@ -380,21 +393,24 @@ public class AuthEndpointTests
     }
 
     [Fact]
-    public async Task Confirm_ClientWithoutAccountWithPendingOrder_CreatesAccountOnly()
+    public async Task Confirm_GuestOrderDoesNotReuseExistingAccountByContactPhone()
     {
         var existingClient = new Client { Id = Guid.NewGuid(), Name = "Иван", Phone = Phone };
-        var store = new AuthStore { Clients = [existingClient] };
+        var existingAccount = new Account { Id = Guid.NewGuid(), ClientId = existingClient.Id };
+        var store = new AuthStore { Clients = [existingClient], Accounts = [existingAccount] };
         store.PendingOrders.Add(RepairOrder.CreatePending(
             Guid.NewGuid(), Phone, _nowUtc.UtcDateTime.AddDays(1)));
         using var client = store.CreateFactory().CreateClient();
-        await RequestCode(client, Phone);
+        var orderId = store.PendingOrders.Single().Id;
+        await RequestCode(client, orderId: orderId);
 
-        var response = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        var response = await Confirm(client, null, store.AuthCodes[Phone].Code, orderId: orderId);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
-        Assert.Equal(existingClient.Id, auth!.ClientId);
-        Assert.Empty(store.AddedClients);
+        Assert.NotEqual(existingClient.Id, auth!.ClientId);
+        Assert.NotEqual(existingAccount.Id, auth.AccountId);
+        Assert.Null(Assert.Single(store.AddedClients).Phone);
         Assert.Single(store.AddedAccounts);
     }
 
@@ -410,14 +426,15 @@ public class AuthEndpointTests
         pending.ContactName = "Иван";
         store.PendingOrders.Add(pending);
         using var client = store.CreateFactory().CreateClient();
-        await RequestCode(client, Phone);
+        await RequestCode(client, orderId: pending.Id);
 
-        var response = await Confirm(client, Phone, store.AuthCodes[Phone].Code);
+        var response = await Confirm(client, null, store.AuthCodes[Phone].Code, orderId: pending.Id);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(_jsonOptions);
         Assert.Equal("Иван", Assert.Single(store.AddedClients).Name);
-        Assert.Equal("+79001234567", store.AddedClients[0].Phone);
+        Assert.Equal(Phone, store.AddedClients[0].Phone);
+        Assert.Equal(Phone, pending.ContactPhone);
         Assert.Equal(auth!.ClientId, pending.ClientId);
         Assert.Equal(RepairStatus.Created, pending.Status);
         Assert.Contains(pending.StatusHistory, h => h.Status == RepairStatus.Created);

@@ -56,6 +56,7 @@ public class MasterAccountSeederTests
                 .Returns(Task.CompletedTask);
 
             var bindings = new Mock<IMessengerBindingRepository>();
+            bindings.Setup(x => x.GetByRecipientAsync("42", It.IsAny<CancellationToken>())).ReturnsAsync([]);
             bindings.Setup(x => x.AddAsync(It.IsAny<MessengerBinding>(), It.IsAny<CancellationToken>()))
                 .Callback((MessengerBinding binding, CancellationToken _) => AddedBinding = binding)
                 .Returns(Task.CompletedTask);

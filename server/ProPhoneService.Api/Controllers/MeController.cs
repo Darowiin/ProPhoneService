@@ -33,7 +33,7 @@ public class MeController(OrderWorkflowService ordersService, IClientRepository 
             return NotFound();
         }
 
-        var binding = client.Phone is null ? null : await bindings.GetByPhoneAsync(client.Phone, cancellationToken);
+        var binding = await bindings.GetByClientIdAsync(client.Id, cancellationToken);
         var accountId = User.FindFirst(AuthClaims.Subject)?.Value;
         return Ok(new MeProfileDto(client.Id, client.Name, client.Phone,
             binding?.AccountId?.ToString() == accountId && binding?.RecipientId is not null));

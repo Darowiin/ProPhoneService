@@ -1,6 +1,4 @@
-// Auth service — passwordless phone-code sign in via VK (sprint 3):
-//   POST /api/auth/request-code {phone}        → 204
-//   POST /api/auth/confirm {phone, code}       → 200 {accessToken, role, clientId, ...}
+// VK sends each code for a specific order or VK account.
 //   POST /api/auth/refresh                     → new access token (HttpOnly refresh cookie)
 // Authorization: Bearer <accessToken>; refresh token rides an HttpOnly cookie
 // that the browser attaches automatically on same-origin requests.
@@ -15,7 +13,7 @@ import { ApiError, isMockMode, request } from './api.ts';
 export type AccountRole = 'Client' | 'Master';
 
 export interface AuthSession {
-	/** Телефон аккаунта (VK-привязка задаётся сервером по этому контакту). */
+	/** Контактный номер, если он вводился при оформлении заявки. */
 	phone: string;
 	role: AccountRole;
 	clientId: string | null;
@@ -56,7 +54,20 @@ export function rememberPhone(phone: string): void {
 	currentPhone = phone;
 }
 
-export async function requestCode(phone: string): Promise<void> {
+export type VkCodeTarget = { orderId: string } | { vkUserId: string } | { phone: string };
+
+async function postCode<T>(path: string, body: VkCodeTarget & { code?: string; replaceRecoveryCode?: boolean }): Promise<T> {
+	try {
+		return await request<T>(path, { method: 'POST', body: JSON.stringify(body) });
+	} catch (error) {
+		if ('orderId' in body && error instanceof ApiError && error.fieldErrors.Phone?.length) {
+			throw new ApiError('Сервер пока не поддерживает подтверждение по номеру заявки. Обратитесь в мастерскую.', error.status);
+		}
+		throw error;
+	}
+}
+
+export async function requestCode(target: VkCodeTarget): Promise<void> {
 	if (isMockMode) {
 		// Имитация отправки только в мок-режиме; реальный API отдаёт ошибки
 		// наверх — молчаливый «успех» уводил бы пользователя на код-экран
@@ -64,10 +75,10 @@ export async function requestCode(phone: string): Promise<void> {
 		await delay(300);
 		return;
 	}
-	await request<void>('/auth/request-code', { method: 'POST', body: JSON.stringify({ phone }) });
+	await postCode<void>('/auth/request-code', target);
 }
 
-export async function confirm(phone: string, code: string): Promise<AuthSession> {
+export async function confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession & { recoveryCode?: string }> {
 	if (isMockMode) {
 		await delay(400);
 		return {
@@ -78,16 +89,18 @@ export async function confirm(phone: string, code: string): Promise<AuthSession>
 			accessTokenExpiresAtUtc: new Date(Date.now() + 15 * 60_000).toISOString()
 		};
 	}
-	const res = await request<{
+	const res = await postCode<{
 		accountId: string;
 		clientId: string;
 		role: AccountRole;
 		accessToken: string;
 		accessTokenExpiresAtUtc: string;
-	}>('/auth/confirm', { method: 'POST', body: JSON.stringify({ phone, code }) });
+		recoveryCode?: string;
+	}>('/auth/confirm', { ...target, code, replaceRecoveryCode });
 
 	return {
 		phone,
+		recoveryCode: res.recoveryCode,
 		role: res.role,
 		clientId: res.clientId,
 		accessToken: res.accessToken,

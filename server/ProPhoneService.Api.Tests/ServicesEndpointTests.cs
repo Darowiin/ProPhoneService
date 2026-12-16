@@ -42,6 +42,7 @@ public class ServicesEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(servicesCollection =>
                 {
+                    servicesCollection.RegisterTestSessions();
                     var repository = new Mock<IServiceRepository>();
                     repository
                         .Setup(r => r.GetAllActiveAsync(It.IsAny<CancellationToken>()))
@@ -160,6 +161,7 @@ public class ServicesEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var repository = new Mock<IServiceRepository>();
                     repository
                         .Setup(r => r.GetAllActiveAsync(It.IsAny<CancellationToken>()))

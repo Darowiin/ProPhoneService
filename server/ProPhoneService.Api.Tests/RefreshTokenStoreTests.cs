@@ -21,7 +21,7 @@ public class RefreshTokenStoreTests
         start.SetResult();
         var results = await Task.WhenAll(requests);
 
-        Assert.Single(results, result => result == account);
+        Assert.Single(results, result => result?.AccountId == account);
         Assert.Equal(31, results.Count(result => result is null));
     }
 
@@ -39,7 +39,7 @@ public class RefreshTokenStoreTests
 
         var entries = typeof(InMemoryRefreshTokenStore).GetField("_tokens", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(store)!;
         Assert.Equal(1, entries.GetType().GetProperty("Count")!.GetValue(entries));
-        Assert.Equal(account, store.TryConsume(live));
+        Assert.Equal(account, store.TryConsume(live)?.AccountId);
     }
 
     private sealed class ManualTimeProvider : TimeProvider

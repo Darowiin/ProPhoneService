@@ -1,4 +1,6 @@
 <script lang="ts">
+	import OrderCodeInput from '#lib/components/OrderCodeInput.svelte';
+	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
 	import Button from '#lib/components/Button.svelte';
@@ -15,11 +17,11 @@
 	import {
 		ApiError,
 		createOrder,
+		fetchMyProfile,
 		fetchServices,
 		isMockMode,
 		isOrderActiveForClient,
 		type CreateOrderPayload,
-		type CreateOrderResult,
 		type ServiceDto
 	} from '../../../services/api.ts';
 
@@ -30,8 +32,26 @@
 	let customDevice = $state('');
 	let selectedServiceIds = $state<string[]>([]);
 	let contact = $state('');
-	/** Способ связи из макета V4: Телефон | VK (VK = подтверждение через бота). */
-	let contactChannel = $state<'phone' | 'vk'>('phone');
+	let nameEdited = false;
+	let phoneEdited = false;
+
+	$effect(() => {
+		if (!session.ready || !session.user) return;
+
+		let cancelled = false;
+		fetchMyProfile()
+			.then((profile) => {
+				if (cancelled || vkPhase !== 'idle') return;
+				if (!nameEdited && !clientName) clientName = profile.name;
+				if (!phoneEdited && !contact && profile.phone) contact = formatPhone(profile.phone);
+			})
+			.catch(() => {
+				if (!cancelled) showToast('Не удалось загрузить профиль. Введите имя и телефон вручную.', 'error');
+			});
+
+		return () => { cancelled = true; };
+	});
+
 	let problemDescription = $state('');
 	let visitDate = $state('');
 	let visitTime = $state('');
@@ -39,33 +59,32 @@
 	let servicesFailed = $state(false);
 	let touched = $state<Record<string, boolean>>({});
 	let apiFieldErrors = $state<Record<string, string>>({});
-	let submitting = $state(false);
 	/** Утверждённый сценарий недоступности мессенджера: повторить позже или оформить лично. */
 	let messengerUnavailable = $state(false);
 	// VK-флоу (карточка 10): заявка создаётся по кнопке «Подключить VK»,
 	// далее в форме открывается блок привязки и ввода кода из VK.
-	let vkPhase = $state<'idle' | 'creating' | 'awaiting' | 'confirming'>('idle');
+	let vkPhase = $state<'idle' | 'creating' | 'awaiting'>('idle');
 	let vkOrderId = $state('');
 	let vkOrderNumber = $state('');
 	let vkPhone = $state('');
 	let vkLink = $state<{ url: string; expiresAtUtc: string } | null>(null);
 	/** Серверный дедлайн привязки (expiresAtUtc) в тиках; двигает таймер. */
 	let nowTick = $state(Date.now());
-	let linkTimerId: ReturnType<typeof setInterval> | null = null;
+
 	$effect(() => {
-		if (linkTimerId) return;
-		linkTimerId = setInterval(() => (nowTick = Date.now()), 1000);
+		if (vkPhase !== 'awaiting') return;
+		nowTick = Date.now();
+		const linkTimerId = setInterval(() => (nowTick = Date.now()), 1000);
 		return () => {
-			if (linkTimerId) clearInterval(linkTimerId);
-			linkTimerId = null;
+			clearInterval(linkTimerId);
+			if (vkResendTimerId) clearInterval(vkResendTimerId);
 		};
 	});
-	let vkLinkFresh = $derived(!!vkLink && new Date(vkLink.expiresAtUtc).getTime() > nowTick);
-	/** Остаток до серверного дедлайна — тикает, потому что nowTick меняется. */
+	const vkLinkFresh = $derived(!!vkLink && new Date(vkLink.expiresAtUtc).getTime() > nowTick);
 	let vkCode = $state('');
 	let vkBusy = $state(false);
 	let vkError = $state('');
-	let vkInputs: HTMLInputElement[] = $state([]);
+	let codeInput = $state<OrderCodeInput>();
 	let vkResendAfter = $state(60);
 	let vkResendTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -154,10 +173,7 @@
 		!visitError
 	);
 
-	/** Кнопка «Отправить заявку» активна только в телефонном сценарии. */
-	const submitEnabled = $derived(formValid && !submitting && contactChannel === 'phone');
-	/** «Подключить VK» работает на валидной форме. */
-	const vkConnectEnabled = $derived(formValid && !submitting && !vkBusy && vkPhase !== 'awaiting' && vkPhase !== 'confirming');
+	const vkConnectEnabled = $derived(session.ready && formValid && vkPhase === 'idle');
 
 	function validateField(name: string): string | null {
 		switch (name) {
@@ -208,6 +224,7 @@
 	}
 
 	function onContactInput(event: Event): void {
+		phoneEdited = true;
 		contact = formatPhone((event.target as HTMLInputElement).value);
 	}
 
@@ -241,6 +258,8 @@
 		if (!formValid) return;
 
 		vkPhase = 'creating';
+		messengerUnavailable = false;
+		apiFieldErrors = {};
 		vkError = '';
 		const orderPhone = `+7${phoneDigits.slice(1)}`;
 		try {
@@ -261,13 +280,13 @@
 			// Авторизованный клиент получает заявку сразу: подтверждение не
 			// требуется, ссылка null — ведём на success после проверки активации.
 			if (!result.requiresContactConfirmation) {
-				vkPhase = 'idle';
 				const activated = await isOrderActiveForClient(vkOrderId);
 				if (activated) {
 					await goto(
 						`/request/success?id=${encodeURIComponent(vkOrderId)}&number=${encodeURIComponent(vkOrderNumber)}`
 					);
 				} else {
+					vkPhase = 'idle';
 					vkError = 'Заявка не активирована. Оформите заявку заново.';
 				}
 				return;
@@ -282,117 +301,10 @@
 			startVkResendTimer();
 			if (isMockMode) showToast('Демо-режим: подойдёт любой 6-значный код из VK', 'info');
 		} catch (error) {
-			// При ошибке фаза возвращается в idle (панель не открывается),
-			// ошибка показывается над кнопкой; vkPhase='awaiting' из try не трогаем.
 			vkPhase = 'idle';
-			if (error instanceof ApiError && error.status === 503) {
-				messengerUnavailable = true;
-			} else {
-				vkError = error instanceof Error ? error.message : 'Не удалось начать подключение VK.';
-			}
-		}
-	}
-
-	function openVk(): void {
-		if (!vkLink?.url) return;
-		window.open(vkLink.url, '_blank', 'noopener');
-	}
-
-	function onVkCodeInput(event: Event, index: number): void {
-		const input = event.currentTarget as HTMLInputElement;
-		const clean = input.value.replace(/\D/g, '').slice(-1);
-		input.value = clean;
-		vkCode = vkCode.slice(0, index) + clean + vkCode.slice(index + 1);
-		if (clean && index < 5) vkInputs[index + 1]?.focus();
-	}
-
-	function onVkKeyDown(event: KeyboardEvent, index: number): void {
-		if (event.key === 'Backspace' && !(event.currentTarget as HTMLInputElement).value) {
-			vkCode = vkCode.slice(0, index) + vkCode.slice(index + 1);
-			vkInputs[index - 1]?.focus();
-		}
-	}
-
-	function startVkResendTimer(): void {
-		vkResendAfter = 60;
-		if (vkResendTimerId) clearInterval(vkResendTimerId);
-		vkResendTimerId = setInterval(() => {
-			vkResendAfter -= 1;
-			if (vkResendAfter <= 0 && vkResendTimerId) {
-				clearInterval(vkResendTimerId);
-				vkResendTimerId = null;
-			}
-		}, 1000);
-	}
-
-	async function confirmVk(): Promise<void> {
-		if (!/^\d{6}$/.test(vkCode) || vkBusy) return;
-		vkBusy = true;
-		vkError = '';
-		try {
-			const authSession = await session.confirm(vkPhone || `+7${phoneDigits.slice(1)}`, vkCode);
-			if (authSession.role === 'Master') {
-				goto('/master/orders');
-				return;
-			}
-			// Повторный код мог авторизовать прежний аккаунт: новая гостевая
-			// заявка остаётся PendingContact. В success идём только если
-			// конкретная заявка доступна клиенту и активирована.
-			const activated = await isOrderActiveForClient(vkOrderId);
-			if (!activated) {
-				vkError = 'Заявка не активирована этим кодом. Оформите заявку заново.';
-				return;
-			}
-			await goto(
-				`/request/success?id=${encodeURIComponent(vkOrderId)}&number=${encodeURIComponent(vkOrderNumber)}`
-			);
-		} catch (error) {
-			vkError = error instanceof Error ? error.message : 'Неверный код. Попробуйте ещё раз.';
-			vkCode = '';
-			vkInputs[0]?.focus();
-		} finally {
-			vkBusy = false;
-		}
-	}
-
-	async function resendVkCode(): Promise<void> {
-		if (vkResendAfter > 0 || vkBusy) return;
-		if (isMockMode) {
-			startVkResendTimer();
-			return;
-		}
-		try {
-			await session.requestCode(`+7${phoneDigits.slice(1)}`);
-			startVkResendTimer();
-		} catch (error) {
-			vkError = error instanceof Error ? error.message : 'Не удалось отправить код повторно.';
-		}
-	}
-
-	async function submit(): Promise<void> {
-		for (const field of ['name', 'device', 'services', 'contact', 'visit']) touched[field] = true;
-		if (!formValid || submitting) return;
-
-		submitting = true;
-		let result: CreateOrderResult;
-		const orderPhone = `+7${phoneDigits.slice(1)}`;
-		try {
-			const payload: CreateOrderPayload = {
-				name: clientName.trim(),
-				phone: orderPhone,
-				deviceType: 'Phone',
-				deviceManufacturer,
-				deviceModel,
-				preferredVisitAt: workshopWallTimeToUtcIso(visitDate, visitTime),
-				serviceIds: selectedServiceIds,
-				problemDescription: problemDescription.trim() || null
-			};
-			result = await createOrder(payload);
-		} catch (error) {
 			const fieldMap: Record<string, string> = {
 				Name: 'name',
 				Phone: 'contact',
-				Email: 'contact',
 				DeviceType: 'device',
 				DeviceManufacturer: 'device',
 				DeviceModel: 'device',
@@ -409,50 +321,76 @@
 					mappedFieldError = true;
 				}
 			}
-			if (!mappedFieldError) {
-				if (error instanceof ApiError && error.status === 503) {
-					// Мессенджер недоступен (утверждённый текст из карточки 14):
-					// повторить попытку позже или оформить заказ лично.
-					messengerUnavailable = true;
-				} else {
-					showToast(
-						error instanceof Error ? error.message : 'Не удалось отправить заявку. Попробуйте ещё раз.',
-						'error'
-					);
-				}
+			if (mappedFieldError) return;
+
+			if (error instanceof ApiError && error.status === 503) {
+				messengerUnavailable = true;
+			} else {
+				vkError = error instanceof Error ? error.message : 'Не удалось начать подключение VK.';
 			}
-			submitting = false;
+		}
+	}
 
+	function openVk(): void {
+		if (!vkLink?.url) return;
+		window.open(vkLink.url, '_blank', 'noopener');
+	}
+
+	function startVkResendTimer(): void {
+		vkResendAfter = 60;
+		if (vkResendTimerId) clearInterval(vkResendTimerId);
+		vkResendTimerId = setInterval(() => {
+			vkResendAfter -= 1;
+			if (vkResendAfter <= 0 && vkResendTimerId) {
+				clearInterval(vkResendTimerId);
+				vkResendTimerId = null;
+			}
+		}, 1000);
+	}
+
+	async function confirmVk(): Promise<void> {
+		if (!vkLinkFresh || !/^\d{6}$/.test(vkCode) || vkBusy) return;
+		vkBusy = true;
+		vkError = '';
+		try {
+			const authSession = await session.confirm({ orderId: vkOrderId }, vkCode, vkPhone);
+			if (authSession.role === 'Master') {
+				goto('/master/orders');
+				return;
+			}
+			const activated = await isOrderActiveForClient(vkOrderId);
+			if (!activated) {
+				vkError = 'Заявка не активирована этим кодом. Оформите заявку заново.';
+				return;
+			}
+			await goto(
+				`/request/success?id=${encodeURIComponent(vkOrderId)}&number=${encodeURIComponent(vkOrderNumber)}`
+			);
+		} catch (error) {
+			codeInput?.reset();
+			vkError = error instanceof Error ? error.message : 'Неверный код. Попробуйте ещё раз.';
+		} finally {
+			vkBusy = false;
+		}
+	}
+
+	async function resendVkCode(): Promise<void> {
+		if (!vkLinkFresh || vkResendAfter > 0 || vkBusy) return;
+		if (isMockMode) {
+			startVkResendTimer();
 			return;
 		}
-
-		// Card 10: любой PendingContact-результат идёт через VK-подтверждение.
-		// В телефонном сценарии — отдельный экран кода (макет V4, слева код /
-		// справа «Что в мессенджере»); VK-сценарий обрабатывается в форме.
-		if (result.requiresContactConfirmation) {
-			const param = new URLSearchParams({
-				id: result.id,
-				number: result.orderNumber,
-				...(result.messengerLink
-					? {
-							link: result.messengerLink.url,
-							expires: result.messengerLink.expiresAtUtc
-						}
-					: {})
-			});
-			await goto(`/request/confirm?${param}`);
-			return;
+		try {
+			await session.requestCode({ orderId: vkOrderId });
+			startVkResendTimer();
+		} catch (error) {
+			vkError = error instanceof Error ? error.message : 'Не удалось отправить код повторно.';
 		}
+	}
 
-		const query = new URLSearchParams({
-			id: result.id,
-			device: deviceName,
-			services: selectedServices.map((item) => serviceMeta(item.name).displayName).join(', '),
-			price: String(estimateTotal),
-			date: visitDate,
-			time: visitTime
-		});
-		await goto(`/request/success?${query}`);
+	async function submit(): Promise<void> {
+		if (vkPhase === 'awaiting') await confirmVk();
+		else if (vkPhase === 'idle') await connectVk();
 	}
 </script>
 
@@ -471,180 +409,155 @@
 				<span class="required-note">Все поля обязательны</span>
 			</div>
 
-			<div class="field">
-				<label class="label" for="clientName">Ваше имя</label>
-				<input
-					id="clientName"
-					class="input"
-					class:input--error={!!fieldError('name')}
-					autocomplete="name"
-					bind:value={clientName}
-					onblur={() => markTouched('name')}
-				/>
-				{#if fieldError('name')}<span class="error" role="alert">{fieldError('name')}</span>{/if}
-			</div>
-
-			<div class="field">
-				<label class="label" for="device">Модель устройства</label>
-				<select
-					id="device"
-					class="input"
-					class:input--error={!!fieldError('device')}
-					bind:value={deviceId}
-					onblur={() => markTouched('device')}
-				>
-					<option value="" disabled selected>Выберите модель</option>
-					{#each devices as item (item.id)}
-						<option value={item.id}>{item.brand} {item.model}</option>
-					{/each}
-					<option value={CUSTOM_DEVICE}>Нет модели в списке? Указать вручную</option>
-				</select>
-				{#if deviceId === CUSTOM_DEVICE}
-					<label class="label" for="customManufacturer">Производитель</label>
-					<input
-						id="customManufacturer"
-						class="input"
-						class:input--error={!!fieldError('device')}
-						placeholder="Например: Google"
-						bind:value={customManufacturer}
-						onblur={() => markTouched('device')}
-					/>
-					<label class="label" for="customDevice">Модель</label>
-					<input
-						id="customDevice"
-						class="input"
-						class:input--error={!!fieldError('device')}
-						placeholder="Например: Pixel 8"
-						bind:value={customDevice}
-						onblur={() => markTouched('device')}
-					/>
-				{/if}
-				{#if fieldError('device')}
-					<span class="error" role="alert">{fieldError('device')}</span>
-				{/if}
-			</div>
-
-			<div class="field">
-				<span class="label">Выберите услуги</span>
-				<span class="hint">Можно выбрать несколько услуг</span>
-				<ul class="services" class:services--error={!!fieldError('services')}>
-					{#each catalog as service (service.id)}
-						<li>
-							<label class="service" class:service--selected={selectedServiceIds.includes(service.id)}>
-								<input
-									type="checkbox"
-									checked={selectedServiceIds.includes(service.id)}
-									onchange={() => toggleService(service.id)}
-									onblur={() => markTouched('services')}
-								/>
-								<span class="service__name">{serviceMeta(service.name).displayName}</span>
-								<span class="service__price">{priceText(service.price)}</span>
-								<span class="service__check" aria-hidden="true">✓</span>
-							</label>
-						</li>
-					{:else}
-						<li class="service service--muted">
-							{servicesFailed ? 'Список услуг недоступен.' : 'Загружаем услуги…'}
-						</li>
-					{/each}
-				</ul>
-				{#if fieldError('services')}
-					<span class="error" role="alert">{fieldError('services')}</span>
-				{/if}
-			</div>
-
-			<div class="field-row">
+			<fieldset disabled={vkPhase !== 'idle'} aria-label="Данные заявки">
 				<div class="field">
-					<label class="label" for="visit">Дата визита</label>
+					<label class="label" for="clientName">Ваше имя</label>
 					<input
-						id="visit"
+						id="clientName"
 						class="input"
-						class:input--error={!!fieldError('visit')}
-						type="date"
-						min={minimumVisitDate}
-						bind:value={visitDate}
-						onblur={() => markTouched('visit')}
+						class:input--error={!!fieldError('name')}
+						autocomplete="name"
+						oninput={() => (nameEdited = true)}
+						bind:value={clientName}
+						onblur={() => markTouched('name')}
 					/>
-					<span class="hint">Выберите удобный день для визита в мастерскую.</span>
-					{#if fieldError('visit')}
-						<span class="error" role="alert">{fieldError('visit')}</span>
+					{#if fieldError('name')}<span class="error" role="alert">{fieldError('name')}</span>{/if}
+				</div>
+
+				<div class="field">
+					<label class="label" for="device">Модель устройства</label>
+					<select
+						id="device"
+						class="input"
+						class:input--error={!!fieldError('device')}
+						bind:value={deviceId}
+						onblur={() => markTouched('device')}
+					>
+						<option value="" disabled selected>Выберите модель</option>
+						{#each devices as item (item.id)}
+							<option value={item.id}>{item.brand} {item.model}</option>
+						{/each}
+						<option value={CUSTOM_DEVICE}>Нет модели в списке? Указать вручную</option>
+					</select>
+					{#if deviceId === CUSTOM_DEVICE}
+						<label class="label" for="customManufacturer">Производитель</label>
+						<input
+							id="customManufacturer"
+							class="input"
+							class:input--error={!!fieldError('device')}
+							placeholder="Например: Google"
+							bind:value={customManufacturer}
+							onblur={() => markTouched('device')}
+						/>
+						<label class="label" for="customDevice">Модель</label>
+						<input
+							id="customDevice"
+							class="input"
+							class:input--error={!!fieldError('device')}
+							placeholder="Например: Pixel 8"
+							bind:value={customDevice}
+							onblur={() => markTouched('device')}
+						/>
+					{/if}
+					{#if fieldError('device')}
+						<span class="error" role="alert">{fieldError('device')}</span>
 					{/if}
 				</div>
+
 				<div class="field">
-					<label class="label" for="visitTime">Время визита</label>
-					<select id="visitTime" class="input" bind:value={visitTime} onblur={() => markTouched('visit')}>
-						<option value="" disabled selected>Выберите время</option>
-						{#each visitTimes as time (time)}<option value={time}>{time}</option>{/each}
-					</select>
+					<span class="label">Выберите услуги</span>
+					<span class="hint">Можно выбрать несколько услуг</span>
+					<ul class="services" class:services--error={!!fieldError('services')}>
+						{#each catalog as service (service.id)}
+							<li>
+								<label class="service" class:service--selected={selectedServiceIds.includes(service.id)}>
+									<input
+										type="checkbox"
+										checked={selectedServiceIds.includes(service.id)}
+										onchange={() => toggleService(service.id)}
+										onblur={() => markTouched('services')}
+									/>
+									<span class="service__name">{serviceMeta(service.name).displayName}</span>
+									<span class="service__price">{priceText(service.price)}</span>
+									<span class="service__check" aria-hidden="true">✓</span>
+								</label>
+							</li>
+						{:else}
+							<li class="service service--muted">
+								{servicesFailed ? 'Список услуг недоступен.' : 'Загружаем услуги…'}
+							</li>
+						{/each}
+					</ul>
+					{#if fieldError('services')}
+						<span class="error" role="alert">{fieldError('services')}</span>
+					{/if}
 				</div>
-			</div>
 
-			<div class="field">
-				<label class="label" for="description">Описание проблемы</label>
-				<textarea
-					id="description"
-					class="input input--area"
-					rows="3"
-					placeholder="Телеграфным стилем: что случилось, состояние устройства"
-					maxlength="2000"
-					bind:value={problemDescription}
-				></textarea>
-				<span class="hint">Необязательно — максимум 2000 символов.</span>
-			</div>
-
-			<div class="field">
-				<p class="label" id="channel-label">Способ связи</p>
-				<div class="contact-tabs" role="tablist" aria-labelledby="channel-label">
-					<button
-						type="button"
-						class="contact-tab"
-						class:contact-tab--active={contactChannel === 'phone'}
-						role="tab"
-						aria-selected={contactChannel === 'phone'}
-						onclick={() => (contactChannel = 'phone')}
-					>
-						Телефон
-					</button>
-					<button
-						type="button"
-						class="contact-tab"
-						class:contact-tab--active={contactChannel === 'vk'}
-						role="tab"
-						aria-selected={contactChannel === 'vk'}
-						onclick={() => (contactChannel = 'vk')}
-					>
-						VK
-					</button>
+				<div class="field-row">
+					<div class="field">
+						<label class="label" for="visit">Дата визита</label>
+						<input
+							id="visit"
+							class="input"
+							class:input--error={!!fieldError('visit')}
+							type="date"
+							min={minimumVisitDate}
+							bind:value={visitDate}
+							onblur={() => markTouched('visit')}
+						/>
+						<span class="hint">Выберите удобный день для визита в мастерскую.</span>
+						{#if fieldError('visit')}
+							<span class="error" role="alert">{fieldError('visit')}</span>
+						{/if}
+					</div>
+					<div class="field">
+						<label class="label" for="visitTime">Время визита</label>
+						<select id="visitTime" class="input" bind:value={visitTime} onblur={() => markTouched('visit')}>
+							<option value="" disabled selected>Выберите время</option>
+							{#each visitTimes as time (time)}<option value={time}>{time}</option>{/each}
+						</select>
+					</div>
 				</div>
-			</div>
 
-			<div class="field">
-				<label class="label" for="contact">{contactChannel === 'vk' ? 'VK на этот номер' : 'Номер телефона'}</label>
-				<input
-					id="contact"
-					class="input"
-					class:input--error={!!fieldError('contact')}
-					inputmode="tel"
-					placeholder="+7 (916) 234-56-78"
-					value={contact}
-					oninput={onContactInput}
-					onblur={() => markTouched('contact')}
-				/>
-				<span class="hint">
-					{contactChannel === 'vk'
-						? 'Код подтверждения придёт в VK-сообщения этого номера. Заявка уйдёт после подключения.'
-						: 'Только для связи по ремонту. Никаких рекламных сообщений.'}
-				</span>
-				{#if fieldError('contact')}
-					<span class="error" role="alert">{fieldError('contact')}</span>
-				{/if}
-			</div>
+				<div class="field">
+					<label class="label" for="description">Описание проблемы</label>
+					<textarea
+						id="description"
+						class="input input--area"
+						rows="3"
+						placeholder="Что случилось, состояние устройства"
+						maxlength="2000"
+						bind:value={problemDescription}
+					></textarea>
+					<span class="hint">Необязательно — максимум 2000 символов.</span>
+				</div>
 
-			{#if contactChannel === 'vk' && vkError && vkPhase === 'idle'}
+				<div class="field">
+					<label class="label" for="contact">Номер телефона</label>
+					<input
+						id="contact"
+						class="input"
+						class:input--error={!!fieldError('contact')}
+						inputmode="tel"
+						placeholder="+7 (916) 234-56-78"
+						value={contact}
+						oninput={onContactInput}
+						onblur={() => markTouched('contact')}
+					/>
+					<span class="hint">
+						{session.user ? 'Для связи по ремонту.' : 'Для связи по ремонту. Код подтверждения придёт в сообщения VK.'}
+					</span>
+					{#if fieldError('contact')}
+						<span class="error" role="alert">{fieldError('contact')}</span>
+					{/if}
+				</div>
+			</fieldset>
+
+			{#if vkError && vkPhase === 'idle'}
 				<p class="form-error" role="alert">{vkError}</p>
 			{/if}
 
-			{#if contactChannel === 'vk' && (vkPhase === 'awaiting' || vkPhase === 'confirming')}
+			{#if vkPhase === 'awaiting'}
 				<div class="vk-panel" role="group" aria-label="Подключение VK">
 					<div class="vk-panel__head">
 						<p class="vk-panel__title">
@@ -659,39 +572,28 @@
 					<div class="vk-panel__actions">
 						{#if vkLink && vkLinkFresh}
 							<button type="button" class="vk-panel__open" onclick={openVk}>
-								<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-									<path d="M12 2C6.48 2 2 6.48 2 12c0 5 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.23.19 2.23.19v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.45 2.89h-2.33v6.99C18.34 21.13 22 17 22 12c0-5.52-4.48-10-10-10z" fill="currentColor"/>
-								</svg>
+								<VkIcon />
 								Открыть VK
 							</button>
 						{:else}
 							<button
 								type="button"
 								class="vk-panel__open vk-panel__open--expired"
+								disabled={vkBusy}
 								onclick={() => {
 									vkPhase = 'idle';
+									vkCode = '';
+									vkLink = null;
 									vkError = 'Срок действия ссылки привязки истёк — оформите заявку заново.';
 								}}
 							>
-								Ссылка истекла
+								Ссылка истекла — вернуться к редактированию
 							</button>
 						{/if}
 					</div>
 
-					<div class="code-group vk-panel__code" aria-label="Код из 6 цифр">
-						{#each ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'] as c, i (c)}
-							<input
-								class="code-input"
-								type="text"
-								inputmode="numeric"
-								maxlength="1"
-								autocomplete="one-time-code"
-								aria-label={"Цифра " + (i + 1)}
-								oninput={(e) => onVkCodeInput(e, i)}
-								onkeydown={(e) => onVkKeyDown(e, i)}
-								bind:this={vkInputs[i]}
-							/>
-						{/each}
+					<div class="vk-panel__code">
+						<OrderCodeInput bind:this={codeInput} onedit={(value) => { vkCode = value; vkError = ''; }} />
 					</div>
 
 					{#if vkError}
@@ -702,7 +604,7 @@
 						<Button
 							type="button"
 							size="lg"
-							disabled={!/^\d{6}$/.test(vkCode) || vkBusy}
+							disabled={!vkLinkFresh || !/^\d{6}$/.test(vkCode) || vkBusy}
 							onclick={() => confirmVk()}
 						>
 							{vkBusy ? 'Подтверждаем…' : 'Отправить заявку'}
@@ -711,7 +613,7 @@
 
 					<div class="links">
 						{#if isMockMode || vkResendAfter <= 0}
-							<button class="link-action" type="button" onclick={resendVkCode}>Отправить код повторно</button>
+							<button class="link-action" type="button" disabled={!vkLinkFresh || vkBusy} onclick={resendVkCode}>Отправить код повторно</button>
 						{:else}
 							<span class="link-muted">Отправить код повторно через 00:{String(vkResendAfter).padStart(2, '0')}</span>
 						{/if}
@@ -734,18 +636,9 @@
 				</div>
 			{/if}
 
-			{#if contactChannel === 'phone'}
-				<Button type="submit" size="lg" disabled={!submitEnabled}>
-					{submitting ? 'Отправляем…' : 'Отправить заявку'}
-				</Button>
-			{:else if vkPhase !== 'awaiting' && vkPhase !== 'confirming'}
-				<Button
-					type="button"
-					size="lg"
-					disabled={!vkConnectEnabled}
-					onclick={() => connectVk()}
-				>
-					{vkPhase === 'creating' ? 'Подключаем…' : 'Подключить VK'}
+			{#if vkPhase === 'idle' || vkPhase === 'creating'}
+				<Button type="submit" size="lg" disabled={!vkConnectEnabled}>
+					{vkPhase === 'creating' ? 'Отправляем…' : session.user ? 'Отправить заявку' : 'Подключить VK'}
 				</Button>
 			{/if}
 
@@ -836,6 +729,17 @@
 	}
 
 	/* ── Form ── */
+	fieldset {
+		min-width: 0;
+		border: 0;
+		padding: 0;
+		margin: 0;
+	}
+
+	fieldset:disabled .service {
+		cursor: default;
+	}
+
 	.form-head {
 		display: flex;
 		align-items: baseline;
@@ -1177,34 +1081,6 @@
 		text-underline-offset: 3px;
 	}
 
-	.contact-tabs {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 6px;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 10px;
-		padding: 5px;
-	}
-
-	.contact-tab {
-		padding: 9px 14px;
-		border-radius: 7px;
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--muted);
-		transition: background 0.15s ease, color 0.15s ease;
-	}
-
-	.contact-tab:hover {
-		color: var(--text);
-	}
-
-	.contact-tab--active {
-		background: var(--accent);
-		color: #fff;
-	}
-
 	.vk-panel {
 		margin-top: 16px;
 		background: var(--surface);
@@ -1246,8 +1122,14 @@
 		opacity: 0.6;
 	}
 
+	.form-error {
+		margin-block: 12px;
+		color: var(--danger);
+		font-size: 14px;
+	}
+
 	.vk-panel__code {
-		margin-top: 16px;
+		margin-block: 16px;
 	}
 
 	.links {

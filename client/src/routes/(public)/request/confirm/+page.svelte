@@ -1,4 +1,6 @@
 <script lang="ts">
+	import OrderCodeInput from '#lib/components/OrderCodeInput.svelte';
+	import VkIcon from '#lib/components/VkIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Eyebrow from '#lib/components/Eyebrow.svelte';
@@ -50,17 +52,7 @@
 	let busy = $state(false);
 	let formError = $state('');
 	let resendAfter = $state(60);
-	let inputs: HTMLInputElement[] = $state([]);
-
-	/** Svelte action: keeps the six code inputs addressable by index. */
-	function updateRef(el: HTMLInputElement, index: number) {
-		inputs[index] = el;
-		return {
-			destroy() {
-				inputs[index] = undefined as unknown as HTMLInputElement;
-			}
-		};
-	}
+	let codeInput = $state<OrderCodeInput>();
 
 	let resendTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -77,21 +69,6 @@
 	}
 
 	startResendTimer();
-
-	function onCodeInput(event: Event, index: number): void {
-		const input = event.currentTarget as HTMLInputElement;
-		const clean = input.value.replace(/\D/g, '').slice(-1);
-		input.value = clean;
-		code = code.slice(0, index) + clean + code.slice(index + 1);
-		if (clean && index < 5) inputs[index + 1]?.focus();
-	}
-
-	function onKeyDown(event: KeyboardEvent, index: number): void {
-		if (event.key === 'Backspace' && !(event.currentTarget as HTMLInputElement).value) {
-			code = code.slice(0, index) + code.slice(index + 1);
-			inputs[index - 1]?.focus();
-		}
-	}
 
 	// Дедлайн — серверный expiresAtUtc ссылки привязки (не локальный старт):
 	// после перезагрузки отсчёт не начинается заново. Тикает интервал,
@@ -134,7 +111,7 @@
 		if (busy || !validate()) return;
 		busy = true;
 		try {
-			const authSession = await session.confirm(phone, code);
+			const authSession = await session.confirm({ orderId }, code, phone);
 			if (authSession.role === 'Master') {
 				clearStep();
 				goto('/master/orders');
@@ -159,9 +136,8 @@
 			// Заявка активирована: ведём в ЛК с номером и тайм-лайном.
 			goto(`/request/success?id=${encodeURIComponent(orderId)}&number=${encodeURIComponent(orderNumber)}`);
 		} catch (error) {
+			codeInput?.reset();
 			formError = error instanceof Error ? error.message : 'Неверный код. Попробуйте ещё раз.';
-			code = '';
-			inputs[0]?.focus();
 		} finally {
 			busy = false;
 		}
@@ -174,7 +150,7 @@
 			return;
 		}
 		try {
-			await session.requestCode(phone);
+			await session.requestCode({ orderId });
 			startResendTimer();
 		} catch (error) {
 			formError = error instanceof Error ? error.message : 'Не удалось отправить код повторно.';
@@ -188,24 +164,12 @@
 			<Eyebrow>Заявка {orderNumber ? `№${orderNumber}` : 'принята'}</Eyebrow>
 			<h1 class="title">Осталось ввести код</h1>
 			<p class="lead">
-				Мы отправили одноразовый код в VK на <strong>{phone || 'ваш номер'}</strong>.
+				Одноразовый код для этой заявки придёт в диалог с ботом VK.
 				Введите его — заявка активируется, и вы отследите её в личном кабинете.
 			</p>
 
-			<div class="code-group" aria-label="Код из 6 цифр">
-				{#each ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as c, i (c)}
-					<input
-						class="code-input"
-						type="text"
-						inputmode="numeric"
-						maxlength="1"
-						autocomplete="one-time-code"
-						aria-label={"Цифра " + (i + 1)}
-						oninput={(e) => onCodeInput(e, i)}
-						onkeydown={(e) => onKeyDown(e, i)}
-						use:updateRef={i}
-					/>
-				{/each}
+			<div class="confirm-code">
+				<OrderCodeInput bind:this={codeInput} onedit={(value) => { code = value; formError = ''; }} />
 			</div>
 
 			{#if formError}
@@ -235,7 +199,7 @@
 				<h2 class="messenger__title">Что в мессенджере</h2>
 				<ol class="messenger__steps">
 					<li>Откройте диалог сообщества «про телефон» в VK.</li>
-					<li>Отправьте любое сообщение боту — это привяжет ваш телефон.</li>
+					<li>Отправьте любое сообщение боту, чтобы связать заявку с вашим профилем VK.</li>
 					<li>Получите код и введите его на этом экране.</li>
 				</ol>
 
@@ -246,12 +210,7 @@
 						target="_blank"
 						rel="noopener noreferrer"
 					>
-						<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-							<path
-								d="M12 2C6.48 2 2 6.48 2 12c0 5 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.23.19 2.23.19v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.45 2.89h-2.33v6.99C18.34 21.13 22 17 22 12c0-5.52-4.48-10-10-10z"
-								fill="currentColor"
-							/>
-						</svg>
+						<VkIcon />
 						Открыть VK
 					</a>
 				{:else}
@@ -323,33 +282,8 @@
 		margin-top: 8px;
 	}
 
-	.lead strong {
-		color: var(--text);
-	}
-
-	.code-group {
-		display: grid;
-		grid-template-columns: repeat(6, 44px);
-		gap: 8px;
+	.confirm-code {
 		margin-top: 26px;
-		max-width: 320px;
-	}
-
-	.code-input {
-		width: 44px;
-		height: 52px;
-		text-align: center;
-		font-size: 20px;
-		font-weight: 600;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		transition: border-color 0.15s ease;
-	}
-
-	.code-input:focus {
-		border-color: var(--accent);
-		outline: none;
 	}
 
 	.form-error {

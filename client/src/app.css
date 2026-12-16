@@ -258,3 +258,29 @@ textarea {
 .ruble {
 	white-space: nowrap;
 }
+
+.code-group {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: clamp(4px, 1.5vw, 8px);
+	max-width: 280px;
+}
+
+.code-input {
+	width: 100%;
+	min-width: 0;
+	height: 44px;
+	padding: 0;
+	text-align: center;
+	font-size: 20px;
+	font-weight: 600;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+}
+
+.code-input:focus {
+	border-color: var(--accent);
+	outline: 2px solid var(--accent-soft);
+}

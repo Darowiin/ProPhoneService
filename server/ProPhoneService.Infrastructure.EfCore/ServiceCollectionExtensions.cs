@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         string? connectionString = null)
     {
         services.AddScoped<AuditInterceptor>();
+        services.AddScoped<VkAccountRecoveryService>();
 
         services.AddDbContext<ProPhoneServiceDbContext>((sp, options) =>
         {
@@ -53,7 +54,8 @@ public static class ServiceCollectionExtensions
         {
             client.BaseAddress = new Uri("https://api.vk.com/method/");
             client.Timeout = TimeSpan.FromSeconds(15);
-        }).RemoveAllLoggers();
+        }).RemoveAllLoggers()
+            .AddTypedClient<VkProfileResolver>();
 
         services.AddHttpClient("VkLongPoll", client =>
         {

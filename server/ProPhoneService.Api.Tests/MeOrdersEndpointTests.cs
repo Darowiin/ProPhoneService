@@ -41,6 +41,7 @@ public class MeOrdersEndpointTests
                 host.UseSetting("Database:MigrateOnStartup", "false");
                 host.ConfigureTestServices(services =>
                 {
+                    services.RegisterTestSessions();
                     var repository = new Mock<IRepairOrderRepository>();
                     repository
                         .Setup(r => r.GetPageByClientIdAsync(
@@ -134,6 +135,15 @@ public class MeOrdersEndpointTests
         var myClientId = Guid.NewGuid();
         var (myOrder, myDevice) = MakeOrder(myClientId, RepairStatus.InProgress, new DateTime(2026, 10, 3, 10, 0, 0, DateTimeKind.Utc));
         var (foreignOrder, foreignDevice) = MakeOrder(Guid.NewGuid(), RepairStatus.Created, new DateTime(2026, 10, 4, 10, 0, 0, DateTimeKind.Utc));
+        var service = new Service { Id = Guid.NewGuid(), Name = "Замена дисплея" };
+        myOrder.TotalPrice = 2700m;
+        myOrder.Services.Add(new RepairOrderService
+        {
+            RepairOrderId = myOrder.Id,
+            ServiceId = service.Id,
+            Service = service,
+            Price = myOrder.TotalPrice,
+        });
 
         var source = new MyOrdersSource
         {
@@ -153,6 +163,8 @@ public class MeOrdersEndpointTests
         var items = await response.Content.ReadFromJsonAsync<List<RepairOrderListItemDto>>(_jsonOptions);
         var item = Assert.Single(items!);
         Assert.Equal(myOrder.Id, item.Id);
+        Assert.Equal(2700m, item.TotalPrice);
+        Assert.Equal(service.Name, Assert.Single(item.ServiceNames));
         Assert.Equal(RepairStatus.InProgress, item.Status);
         Assert.Equal("iPhone 13", item.Device.Model);
     }

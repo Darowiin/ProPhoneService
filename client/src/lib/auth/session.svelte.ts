@@ -1,9 +1,18 @@
 import { browser } from '$app/environment';
 import * as auth from '../../services/auth.ts';
 import { isMockMode } from '../../services/api.ts';
-import type { AuthSession } from '../../services/auth.ts';
+import type { AuthSession, VkCodeTarget } from '../../services/auth.ts';
 
 let current = $state<AuthSession | null>(null);
+let recoveryCode = $state<string | null>(null);
+let finishRecoveryPrompt: (() => void) | undefined;
+
+function dismissRecoveryCode() {
+	recoveryCode = null;
+	finishRecoveryPrompt?.();
+	finishRecoveryPrompt = undefined;
+}
+
 let restored = $state(false);
 
 const STORAGE_KEY = 'pps-auth';
@@ -90,6 +99,8 @@ async function restoreOnce(): Promise<void> {
 }
 
 export const session = {
+	get recoveryCode() { return recoveryCode; },
+	dismissRecoveryCode,
 	/** Signed-in user, or null. Reactive. */
 	get user(): AuthSession | null {
 		return current;
@@ -106,23 +117,29 @@ export const session = {
 		current = authSession;
 		persist(authSession);
 	},
-	/** Requests a one-time code for the given phone through VK. */
-	requestCode(phone: string): Promise<void> {
-		auth.rememberPhone(phone);
-		return auth.requestCode(phone);
+	requestCode(target: VkCodeTarget): Promise<void> {
+		return auth.requestCode(target);
 	},
 	/** Exchanges the code for tokens and signs the user in. */
-	async confirm(phone: string, code: string): Promise<AuthSession> {
-		const authSession = await auth.confirm(phone, code);
+	async confirm(target: VkCodeTarget, code: string, phone = '', replaceRecoveryCode = false): Promise<AuthSession> {
+		const { recoveryCode: issued, ...authSession } = await auth.confirm(target, code, phone, replaceRecoveryCode);
+		auth.rememberPhone(phone);
 		current = authSession;
 		persist(authSession);
+
+		if (issued) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			finishRecoveryPrompt = resolve;
+			recoveryCode = issued;
+			await promise;
+		}
+
 		return authSession;
 	},
 	async logout(): Promise<void> {
 		// No dedicated logout endpoint in card 1: dropping the cookie happens
 		// client-side (refresh will fail -> 401).
-		current = null;
-		persist(null);
+		dropSession();
 	}
 };
 
@@ -133,6 +150,7 @@ export function initSession(): void {
 
 /** Clears the local session (e.g. on a failed refresh after 401). */
 export function dropSession(): void {
+	dismissRecoveryCode();
 	current = null;
 	persist(null);
 }
