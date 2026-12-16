@@ -25,6 +25,7 @@ export interface RepairOrderDto {
 	id: string;
 	/** Human-readable order number (З-000001); the Guid `id` stays for routes. */
 	orderNumber: string;
+	clientId: string | null;
 	clientName: string | null;
 	deviceName: string;
 	serviceName: string | null;
@@ -141,6 +142,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0001-4a01-9c11-111111111111',
 		orderNumber: 'З-1048',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 13',
 		serviceName: 'Замена аккумулятора',
@@ -154,6 +156,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0002-4a01-9c11-222222222222',
 		orderNumber: 'З-1047',
+		clientId: 'demo-client-2',
 		clientName: 'Дмитрий Волков',
 		deviceName: 'Samsung Galaxy S23',
 		serviceName: 'Замена дисплея',
@@ -167,6 +170,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0003-4a01-9c11-333333333333',
 		orderNumber: 'З-1046',
+		clientId: 'demo-client-3',
 		clientName: 'Мария Соколова',
 		deviceName: 'Xiaomi Redmi Note 12',
 		serviceName: 'Не заряжается',
@@ -180,6 +184,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0004-4a01-9c11-444444444444',
 		orderNumber: 'З-1045',
+		clientId: 'demo-client-4',
 		clientName: 'Илья Козлов',
 		deviceName: 'iPhone 14',
 		serviceName: 'Замена заднего стекла',
@@ -193,6 +198,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0005-4a01-9c11-555555555555',
 		orderNumber: 'З-1021',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 13',
 		serviceName: 'Замена дисплея',
@@ -206,6 +212,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0006-4a01-9c11-666666666666',
 		orderNumber: 'З-0986',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'Samsung Galaxy A52',
 		serviceName: 'Замена разъёма зарядки',
@@ -219,6 +226,7 @@ const orders: RepairOrderDto[] = [
 	{
 		id: 'a1f3c2d4-0007-4a01-9c11-777777777777',
 		orderNumber: 'З-0912',
+		clientId: 'demo-client-1',
 		clientName: 'Анна Смирнова',
 		deviceName: 'iPhone 11',
 		serviceName: 'Замена аккумулятора',
@@ -262,7 +270,7 @@ export function deriveMasterStats(
 
 	for (const order of source) {
 		if (order.status) statusCounts[order.status]++;
-		if (order.clientName) clients.add(order.clientName);
+		if (order.clientId) clients.add(order.clientId);
 		const created = new Date(order.createdAt);
 		if (sameWorkshopDay(created, now)) todayCount++;
 		if (sameWorkshopDay(created, new Date(now.getTime() - 86_400_000))) yesterdayCount++;
@@ -317,6 +325,7 @@ interface BackendOrderDto {
 }
 
 interface MasterOrderListItem extends BackendOrderDto {
+	clientId: string | null;
 	clientName: string | null;
 	serviceNames: string[];
 	totalPrice: number;
@@ -344,6 +353,7 @@ function asFrontendOrder(order: MasterOrderListItem): RepairOrderDto {
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber,
+		clientId: order.clientId,
 		clientName: order.clientName ?? null,
 		deviceName: [order.device.manufacturer, order.device.model].filter(Boolean).join(' '),
 		serviceName: order.serviceNames?.join(', ') || null,
@@ -610,6 +620,7 @@ export function asFrontendOrderDetail(order: BackendOrderDetailDto): RepairOrder
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber ?? order.id,
+		clientId: order.client?.id ?? null,
 		clientName: order.client?.name ?? order.contactName ?? null,
 		deviceName: [order.device.manufacturer, order.device.model].filter(Boolean).join(' '),
 		serviceName: order.services.map((service) => service.name).join(', ') || null,
@@ -642,6 +653,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<CreateOr
 		orders.unshift({
 			id: orderId,
 			orderNumber,
+			clientId: null,
 			clientName: payload.name,
 			deviceName: `${payload.deviceManufacturer} ${payload.deviceModel}`.trim(),
 			serviceName: selectedServices.map((service) => serviceMeta(service.name).displayName).join(', ') || 'Диагностика',

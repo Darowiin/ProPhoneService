@@ -15,6 +15,11 @@ public record MasterOrderListItemDto(
     : RepairOrderListItemDto(Id, Status, Device, PreferredVisitAt, CreatedAt, StatusTimeline)
 {
     /// <summary>
+    /// Идентификатор клиента для подсчёта уникальных владельцев заявок
+    /// </summary>
+    public Guid? ClientId { get; init; }
+
+    /// <summary>
     /// Имя клиента из профиля или заявки
     /// </summary>
     public string? ClientName { get; init; }

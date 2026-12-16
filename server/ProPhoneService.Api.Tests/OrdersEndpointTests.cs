@@ -157,6 +157,7 @@ public class OrdersEndpointTests
         Assert.Equal(2, items.Count);
         // Новые сверху
         Assert.Equal(newOrder.Id, items[0].Id);
+        Assert.Equal(newOrder.ClientId, items[0].ClientId);
         Assert.Equal("Анна", items[0].ClientName);
         Assert.Equal("Не заряжается", items[0].ProblemDescription);
         Assert.Equal(1200m, items[0].TotalPrice);
