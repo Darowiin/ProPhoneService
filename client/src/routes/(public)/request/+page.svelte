@@ -41,7 +41,7 @@
 		let cancelled = false;
 		fetchMyProfile()
 			.then((profile) => {
-				if (cancelled) return;
+				if (cancelled || vkPhase !== 'idle') return;
 				if (!nameEdited && !clientName) clientName = profile.name;
 				if (!phoneEdited && !contact && profile.phone) contact = formatPhone(profile.phone);
 			})
@@ -63,24 +63,24 @@
 	let messengerUnavailable = $state(false);
 	// VK-флоу (карточка 10): заявка создаётся по кнопке «Подключить VK»,
 	// далее в форме открывается блок привязки и ввода кода из VK.
-	let vkPhase = $state<'idle' | 'creating' | 'awaiting' | 'confirming'>('idle');
+	let vkPhase = $state<'idle' | 'creating' | 'awaiting'>('idle');
 	let vkOrderId = $state('');
 	let vkOrderNumber = $state('');
 	let vkPhone = $state('');
 	let vkLink = $state<{ url: string; expiresAtUtc: string } | null>(null);
 	/** Серверный дедлайн привязки (expiresAtUtc) в тиках; двигает таймер. */
 	let nowTick = $state(Date.now());
-	let linkTimerId: ReturnType<typeof setInterval> | null = null;
+
 	$effect(() => {
-		if (linkTimerId) return;
-		linkTimerId = setInterval(() => (nowTick = Date.now()), 1000);
+		if (vkPhase !== 'awaiting') return;
+		nowTick = Date.now();
+		const linkTimerId = setInterval(() => (nowTick = Date.now()), 1000);
 		return () => {
-			if (linkTimerId) clearInterval(linkTimerId);
-			linkTimerId = null;
+			clearInterval(linkTimerId);
+			if (vkResendTimerId) clearInterval(vkResendTimerId);
 		};
 	});
-	let vkLinkFresh = $derived(!!vkLink && new Date(vkLink.expiresAtUtc).getTime() > nowTick);
-	/** Остаток до серверного дедлайна — тикает, потому что nowTick меняется. */
+	const vkLinkFresh = $derived(!!vkLink && new Date(vkLink.expiresAtUtc).getTime() > nowTick);
 	let vkCode = $state('');
 	let vkBusy = $state(false);
 	let vkError = $state('');
@@ -349,7 +349,7 @@
 	}
 
 	async function confirmVk(): Promise<void> {
-		if (!/^\d{6}$/.test(vkCode) || vkBusy) return;
+		if (!vkLinkFresh || !/^\d{6}$/.test(vkCode) || vkBusy) return;
 		vkBusy = true;
 		vkError = '';
 		try {
@@ -375,7 +375,7 @@
 	}
 
 	async function resendVkCode(): Promise<void> {
-		if (vkResendAfter > 0 || vkBusy) return;
+		if (!vkLinkFresh || vkResendAfter > 0 || vkBusy) return;
 		if (isMockMode) {
 			startVkResendTimer();
 			return;
@@ -409,153 +409,155 @@
 				<span class="required-note">Все поля обязательны</span>
 			</div>
 
-			<div class="field">
-				<label class="label" for="clientName">Ваше имя</label>
-				<input
-					id="clientName"
-					class="input"
-					class:input--error={!!fieldError('name')}
-					autocomplete="name"
-					oninput={() => (nameEdited = true)}
-					bind:value={clientName}
-					onblur={() => markTouched('name')}
-				/>
-				{#if fieldError('name')}<span class="error" role="alert">{fieldError('name')}</span>{/if}
-			</div>
-
-			<div class="field">
-				<label class="label" for="device">Модель устройства</label>
-				<select
-					id="device"
-					class="input"
-					class:input--error={!!fieldError('device')}
-					bind:value={deviceId}
-					onblur={() => markTouched('device')}
-				>
-					<option value="" disabled selected>Выберите модель</option>
-					{#each devices as item (item.id)}
-						<option value={item.id}>{item.brand} {item.model}</option>
-					{/each}
-					<option value={CUSTOM_DEVICE}>Нет модели в списке? Указать вручную</option>
-				</select>
-				{#if deviceId === CUSTOM_DEVICE}
-					<label class="label" for="customManufacturer">Производитель</label>
-					<input
-						id="customManufacturer"
-						class="input"
-						class:input--error={!!fieldError('device')}
-						placeholder="Например: Google"
-						bind:value={customManufacturer}
-						onblur={() => markTouched('device')}
-					/>
-					<label class="label" for="customDevice">Модель</label>
-					<input
-						id="customDevice"
-						class="input"
-						class:input--error={!!fieldError('device')}
-						placeholder="Например: Pixel 8"
-						bind:value={customDevice}
-						onblur={() => markTouched('device')}
-					/>
-				{/if}
-				{#if fieldError('device')}
-					<span class="error" role="alert">{fieldError('device')}</span>
-				{/if}
-			</div>
-
-			<div class="field">
-				<span class="label">Выберите услуги</span>
-				<span class="hint">Можно выбрать несколько услуг</span>
-				<ul class="services" class:services--error={!!fieldError('services')}>
-					{#each catalog as service (service.id)}
-						<li>
-							<label class="service" class:service--selected={selectedServiceIds.includes(service.id)}>
-								<input
-									type="checkbox"
-									checked={selectedServiceIds.includes(service.id)}
-									onchange={() => toggleService(service.id)}
-									onblur={() => markTouched('services')}
-								/>
-								<span class="service__name">{serviceMeta(service.name).displayName}</span>
-								<span class="service__price">{priceText(service.price)}</span>
-								<span class="service__check" aria-hidden="true">✓</span>
-							</label>
-						</li>
-					{:else}
-						<li class="service service--muted">
-							{servicesFailed ? 'Список услуг недоступен.' : 'Загружаем услуги…'}
-						</li>
-					{/each}
-				</ul>
-				{#if fieldError('services')}
-					<span class="error" role="alert">{fieldError('services')}</span>
-				{/if}
-			</div>
-
-			<div class="field-row">
+			<fieldset disabled={vkPhase !== 'idle'} aria-label="Данные заявки">
 				<div class="field">
-					<label class="label" for="visit">Дата визита</label>
+					<label class="label" for="clientName">Ваше имя</label>
 					<input
-						id="visit"
+						id="clientName"
 						class="input"
-						class:input--error={!!fieldError('visit')}
-						type="date"
-						min={minimumVisitDate}
-						bind:value={visitDate}
-						onblur={() => markTouched('visit')}
+						class:input--error={!!fieldError('name')}
+						autocomplete="name"
+						oninput={() => (nameEdited = true)}
+						bind:value={clientName}
+						onblur={() => markTouched('name')}
 					/>
-					<span class="hint">Выберите удобный день для визита в мастерскую.</span>
-					{#if fieldError('visit')}
-						<span class="error" role="alert">{fieldError('visit')}</span>
+					{#if fieldError('name')}<span class="error" role="alert">{fieldError('name')}</span>{/if}
+				</div>
+
+				<div class="field">
+					<label class="label" for="device">Модель устройства</label>
+					<select
+						id="device"
+						class="input"
+						class:input--error={!!fieldError('device')}
+						bind:value={deviceId}
+						onblur={() => markTouched('device')}
+					>
+						<option value="" disabled selected>Выберите модель</option>
+						{#each devices as item (item.id)}
+							<option value={item.id}>{item.brand} {item.model}</option>
+						{/each}
+						<option value={CUSTOM_DEVICE}>Нет модели в списке? Указать вручную</option>
+					</select>
+					{#if deviceId === CUSTOM_DEVICE}
+						<label class="label" for="customManufacturer">Производитель</label>
+						<input
+							id="customManufacturer"
+							class="input"
+							class:input--error={!!fieldError('device')}
+							placeholder="Например: Google"
+							bind:value={customManufacturer}
+							onblur={() => markTouched('device')}
+						/>
+						<label class="label" for="customDevice">Модель</label>
+						<input
+							id="customDevice"
+							class="input"
+							class:input--error={!!fieldError('device')}
+							placeholder="Например: Pixel 8"
+							bind:value={customDevice}
+							onblur={() => markTouched('device')}
+						/>
+					{/if}
+					{#if fieldError('device')}
+						<span class="error" role="alert">{fieldError('device')}</span>
 					{/if}
 				</div>
+
 				<div class="field">
-					<label class="label" for="visitTime">Время визита</label>
-					<select id="visitTime" class="input" bind:value={visitTime} onblur={() => markTouched('visit')}>
-						<option value="" disabled selected>Выберите время</option>
-						{#each visitTimes as time (time)}<option value={time}>{time}</option>{/each}
-					</select>
+					<span class="label">Выберите услуги</span>
+					<span class="hint">Можно выбрать несколько услуг</span>
+					<ul class="services" class:services--error={!!fieldError('services')}>
+						{#each catalog as service (service.id)}
+							<li>
+								<label class="service" class:service--selected={selectedServiceIds.includes(service.id)}>
+									<input
+										type="checkbox"
+										checked={selectedServiceIds.includes(service.id)}
+										onchange={() => toggleService(service.id)}
+										onblur={() => markTouched('services')}
+									/>
+									<span class="service__name">{serviceMeta(service.name).displayName}</span>
+									<span class="service__price">{priceText(service.price)}</span>
+									<span class="service__check" aria-hidden="true">✓</span>
+								</label>
+							</li>
+						{:else}
+							<li class="service service--muted">
+								{servicesFailed ? 'Список услуг недоступен.' : 'Загружаем услуги…'}
+							</li>
+						{/each}
+					</ul>
+					{#if fieldError('services')}
+						<span class="error" role="alert">{fieldError('services')}</span>
+					{/if}
 				</div>
-			</div>
 
-			<div class="field">
-				<label class="label" for="description">Описание проблемы</label>
-				<textarea
-					id="description"
-					class="input input--area"
-					rows="3"
-					placeholder="Что случилось, состояние устройства"
-					maxlength="2000"
-					bind:value={problemDescription}
-				></textarea>
-				<span class="hint">Необязательно — максимум 2000 символов.</span>
-			</div>
+				<div class="field-row">
+					<div class="field">
+						<label class="label" for="visit">Дата визита</label>
+						<input
+							id="visit"
+							class="input"
+							class:input--error={!!fieldError('visit')}
+							type="date"
+							min={minimumVisitDate}
+							bind:value={visitDate}
+							onblur={() => markTouched('visit')}
+						/>
+						<span class="hint">Выберите удобный день для визита в мастерскую.</span>
+						{#if fieldError('visit')}
+							<span class="error" role="alert">{fieldError('visit')}</span>
+						{/if}
+					</div>
+					<div class="field">
+						<label class="label" for="visitTime">Время визита</label>
+						<select id="visitTime" class="input" bind:value={visitTime} onblur={() => markTouched('visit')}>
+							<option value="" disabled selected>Выберите время</option>
+							{#each visitTimes as time (time)}<option value={time}>{time}</option>{/each}
+						</select>
+					</div>
+				</div>
 
-			<div class="field">
-				<label class="label" for="contact">Номер телефона</label>
-				<input
-					id="contact"
-					class="input"
-					class:input--error={!!fieldError('contact')}
-					inputmode="tel"
-					placeholder="+7 (916) 234-56-78"
-					value={contact}
-					oninput={onContactInput}
-					onblur={() => markTouched('contact')}
-				/>
-				<span class="hint">
-					{session.user ? 'Для связи по ремонту.' : 'Для связи по ремонту. Код подтверждения придёт в сообщения VK.'}
-				</span>
-				{#if fieldError('contact')}
-					<span class="error" role="alert">{fieldError('contact')}</span>
-				{/if}
-			</div>
+				<div class="field">
+					<label class="label" for="description">Описание проблемы</label>
+					<textarea
+						id="description"
+						class="input input--area"
+						rows="3"
+						placeholder="Что случилось, состояние устройства"
+						maxlength="2000"
+						bind:value={problemDescription}
+					></textarea>
+					<span class="hint">Необязательно — максимум 2000 символов.</span>
+				</div>
+
+				<div class="field">
+					<label class="label" for="contact">Номер телефона</label>
+					<input
+						id="contact"
+						class="input"
+						class:input--error={!!fieldError('contact')}
+						inputmode="tel"
+						placeholder="+7 (916) 234-56-78"
+						value={contact}
+						oninput={onContactInput}
+						onblur={() => markTouched('contact')}
+					/>
+					<span class="hint">
+						{session.user ? 'Для связи по ремонту.' : 'Для связи по ремонту. Код подтверждения придёт в сообщения VK.'}
+					</span>
+					{#if fieldError('contact')}
+						<span class="error" role="alert">{fieldError('contact')}</span>
+					{/if}
+				</div>
+			</fieldset>
 
 			{#if vkError && vkPhase === 'idle'}
 				<p class="form-error" role="alert">{vkError}</p>
 			{/if}
 
-			{#if (vkPhase === 'awaiting' || vkPhase === 'confirming')}
+			{#if vkPhase === 'awaiting'}
 				<div class="vk-panel" role="group" aria-label="Подключение VK">
 					<div class="vk-panel__head">
 						<p class="vk-panel__title">
@@ -577,12 +579,15 @@
 							<button
 								type="button"
 								class="vk-panel__open vk-panel__open--expired"
+								disabled={vkBusy}
 								onclick={() => {
 									vkPhase = 'idle';
+									vkCode = '';
+									vkLink = null;
 									vkError = 'Срок действия ссылки привязки истёк — оформите заявку заново.';
 								}}
 							>
-								Ссылка истекла
+								Ссылка истекла — вернуться к редактированию
 							</button>
 						{/if}
 					</div>
@@ -599,7 +604,7 @@
 						<Button
 							type="button"
 							size="lg"
-							disabled={!/^\d{6}$/.test(vkCode) || vkBusy}
+							disabled={!vkLinkFresh || !/^\d{6}$/.test(vkCode) || vkBusy}
 							onclick={() => confirmVk()}
 						>
 							{vkBusy ? 'Подтверждаем…' : 'Отправить заявку'}
@@ -608,7 +613,7 @@
 
 					<div class="links">
 						{#if isMockMode || vkResendAfter <= 0}
-							<button class="link-action" type="button" onclick={resendVkCode}>Отправить код повторно</button>
+							<button class="link-action" type="button" disabled={!vkLinkFresh || vkBusy} onclick={resendVkCode}>Отправить код повторно</button>
 						{:else}
 							<span class="link-muted">Отправить код повторно через 00:{String(vkResendAfter).padStart(2, '0')}</span>
 						{/if}
@@ -724,6 +729,17 @@
 	}
 
 	/* ── Form ── */
+	fieldset {
+		min-width: 0;
+		border: 0;
+		padding: 0;
+		margin: 0;
+	}
+
+	fieldset:disabled .service {
+		cursor: default;
+	}
+
 	.form-head {
 		display: flex;
 		align-items: baseline;
