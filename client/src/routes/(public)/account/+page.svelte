@@ -114,7 +114,7 @@
 					<a class="current__link" href="/account/{currentRepair.id}">Отслеживать ремонт ↗</a>
 				</div>
 				<p class="current__meta">
-					{currentRepair.expectedReady ? `${currentRepair.expectedReady} · ` : ''}Итоговая цена {priceFormat.format(currentRepair.price)} ₽
+					{currentRepair.expectedReady ? `${currentRepair.expectedReady} · ` : ''}Стоимость {priceFormat.format(currentRepair.price)} ₽
 				</p>
 			</section>
 		{/if}

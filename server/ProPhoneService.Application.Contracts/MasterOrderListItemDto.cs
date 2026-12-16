@@ -23,14 +23,4 @@ public record MasterOrderListItemDto(
     /// Описание неисправности из заявки
     /// </summary>
     public string? ProblemDescription { get; init; }
-
-    /// <summary>
-    /// Названия выбранных услуг
-    /// </summary>
-    public IReadOnlyList<string> ServiceNames { get; init; } = [];
-
-    /// <summary>
-    /// Итоговая стоимость ремонта в рублях
-    /// </summary>
-    public decimal TotalPrice { get; init; }
 }

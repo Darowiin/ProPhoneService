@@ -4,7 +4,7 @@ using ProPhoneService.Domain.Shared.Enum;
 namespace ProPhoneService.Application.Contracts;
 
 /// <summary>
-/// Публичное представление заказа на ремонт для списка панели мастера
+/// Публичное представление заказа на ремонт для списка
 /// </summary>
 /// <param name="Id">Номер заказа (идентификатор)</param>
 /// <param name="Status">Текущий статус заказа</param>
@@ -29,4 +29,14 @@ public record RepairOrderListItemDto(
     /// Русское название текущего статуса
     /// </summary>
     public string StatusName => RepairStatusNames.GetName(Status);
+
+    /// <summary>
+    /// Названия выбранных услуг
+    /// </summary>
+    public IReadOnlyList<string> ServiceNames { get; init; } = [];
+
+    /// <summary>
+    /// Итоговая стоимость ремонта в рублях
+    /// </summary>
+    public decimal TotalPrice { get; init; }
 }

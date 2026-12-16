@@ -780,11 +780,11 @@ function mapMeOrder(raw: BackendOrderListItemLike): AccountOrderDto {
 		clientName: null,
 		clientPhone: null,
 		device: [raw.device.manufacturer, raw.device.model].filter(Boolean).join(' '),
-		repair: 'Диагностика',
+		repair: raw.serviceNames.join(', ') || 'Замена / ремонт',
 		createdAt: raw.createdAt,
 		orderNumber: raw.orderNumber ?? raw.id,
 		status: (raw.status as AccountOrderDto['status']) ?? 'Ready',
-		price: 0,
+		price: raw.totalPrice,
 		expectedReady: null,
 		timeline: (raw.statusTimeline ?? []).map((history) => ({
 			label: history.statusName || statusLabels[history.status],
@@ -794,6 +794,8 @@ function mapMeOrder(raw: BackendOrderListItemLike): AccountOrderDto {
 }
 
 interface BackendOrderListItemLike {
+	serviceNames: string[];
+	totalPrice: number;
 	id: string;
 	orderNumber: string;
 	status: string | null;
@@ -840,14 +842,11 @@ export async function fetchMyOrderById(id: string): Promise<AccountOrderDto> {
 		return { ...order, orderNumber: `З-${String(1048).padStart(6, '0')}`, timeline: [...order.timeline] };
 	}
 	const detail = await request<BackendOrderDetailDto>(`/me/orders/${encodeURIComponent(id)}`);
-	const mapped = mapMeOrder({ id: detail.id, orderNumber: detail.orderNumber, status: detail.status, device: detail.device, createdAt: detail.createdAt, statusTimeline: detail.statusTimeline });
-	mapped.repair = detail.services.map((service) => service.name).join(', ') || 'Замена / ремонт';
-	mapped.price = Number(detail.totalPrice);
+	const mapped = mapMeOrder({
+		...detail,
+		serviceNames: detail.services.map((service) => service.name)
+	});
 	mapped.clientName = detail.client?.name ?? detail.contactName ?? null;
 	mapped.clientPhone = detail.client?.phone ?? null;
-	mapped.timeline = detail.statusTimeline.map((history) => ({
-		label: history.statusName || statusLabels[history.status],
-		at: new Date(history.changedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
-	}));
 	return mapped;
 }
