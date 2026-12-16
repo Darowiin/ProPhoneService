@@ -6,7 +6,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { session } from '#lib/auth/session.svelte.ts';
-	import { masterProfile, workshop } from '../../../mocks/db.ts';
+	import { workshop } from '../../../mocks/db.ts';
 
 	// Sprint-2 card 2: master endpoints answer 403 for clients and 401 for
 	// guests — guard before the first request fires.
@@ -60,10 +60,9 @@
 
 		<div class="sidebar__bottom">
 			<a class="sidebar__profile" href="/master/orders">
-				<span class="sidebar__avatar" aria-hidden="true">{masterProfile.initials}</span>
+				<span class="sidebar__avatar" aria-hidden="true">М</span>
 				<span class="sidebar__profile-info">
-					<span class="sidebar__name">{masterProfile.name}</span>
-					<span class="sidebar__role">Владелец · мастер</span>
+					<span class="sidebar__name">Мастер</span>
 				</span>
 			</a>
 			<a class="sidebar__back" href="/">На сайт мастерской ↗</a>
@@ -101,7 +100,7 @@
 						Тёмная
 					</button>
 				</div>
-				<span class="topbar__avatar" aria-hidden="true">{masterProfile.initials}</span>
+				<span class="topbar__avatar" aria-hidden="true">М</span>
 			</div>
 		</header>
 
@@ -221,11 +220,6 @@
 	.sidebar__name {
 		font-size: 13px;
 		font-weight: 500;
-	}
-
-	.sidebar__role {
-		font-size: 11px;
-		color: var(--muted);
 	}
 
 	.sidebar__back {
