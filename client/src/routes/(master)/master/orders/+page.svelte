@@ -293,7 +293,7 @@
 								{:else}
 									<td class="row__client">{order.clientName ?? '—'}</td>
 									<td class="row__device">{order.deviceName}</td>
-									<td class="row__problem">{order.problem ?? order.serviceName ?? '—'}</td>
+									<td><span class="row__problem">{order.problem ?? order.serviceName ?? '—'}</span></td>
 									<td class="row__price">{price(order)}</td>
 									<td><StatusSelect status={order.status} disabled={changing !== null} onchange={(next) => onStatusChange(order, next)} /></td>
 									<td class="row__date">{formatVisit(order.preferredVisitAt)}</td>
@@ -651,10 +651,8 @@
 	}
 
 	.row__client {
-		display: block;
 		font-size: 12px;
 		color: var(--muted);
-		margin-top: 2px;
 	}
 
 	.row__device,
@@ -668,6 +666,8 @@
 
 	.row__problem {
 		display: -webkit-box;
+		white-space: normal;
+		overflow-wrap: anywhere;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
