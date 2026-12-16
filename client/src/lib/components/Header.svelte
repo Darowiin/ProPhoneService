@@ -9,12 +9,14 @@
 
 	let { class: className = '' }: Props = $props();
 
+	const isMaster = $derived(session.ready && session.role === 'Master');
+
 	const isActive = (href: string, exact = false) =>
 		exact ? page.url.pathname === href : page.url.pathname.startsWith(href);
 </script>
 
 <header class="header {className}">
-	<div class="container header__inner">
+	<div class="container header__inner" class:header__inner--master={isMaster}>
 		<a class="header__logo" href="/" aria-label="про телефон — на главную">
 			<span class="header__logo-mark" aria-hidden="true">
 				<svg width="14" height="14" viewBox="0 0 24 24" fill="none">
@@ -74,6 +76,15 @@
 					Тёмная
 				</button>
 			</div>
+			{#if isMaster}
+				<a class="header__master" href="/master/orders" title="Панель мастера" aria-label="Панель мастера">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<rect x="3" y="3" width="18" height="18" rx="3" />
+						<path d="M3 9h18M9 9v12" />
+					</svg>
+					<span>Панель мастера</span>
+				</a>
+			{/if}
 			<a class="header__cta" href="/request">Оставить заявку</a>
 		</div>
 	</div>
@@ -200,6 +211,23 @@
 		box-shadow: var(--shadow-card);
 	}
 
+	.header__master {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 9px 12px;
+		border: 1px solid var(--accent);
+		border-radius: 12px;
+		color: var(--accent);
+		font-size: 14px;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+
+	.header__master:hover {
+		background: var(--accent-soft);
+	}
+
 	.header__cta {
 		font-size: 14px;
 		font-weight: 500;
@@ -212,6 +240,38 @@
 
 	.header__cta:hover {
 		background: var(--accent-hover);
+	}
+
+	@media (min-width: 769px) and (max-width: 1279px) {
+		.header__inner--master {
+			padding-inline: 20px;
+			flex-wrap: wrap;
+			height: auto;
+			padding-block: 12px;
+			gap: 8px;
+		}
+
+		.header__inner--master .header__nav {
+			order: 1;
+			flex: 1 0 100%;
+			justify-content: center;
+		}
+	}
+
+	@media (max-width: 580px) {
+		.header__master span {
+			display: none;
+		}
+
+		.header__inner--master .header__actions {
+			gap: 8px;
+		}
+	}
+
+	@media (max-width: 430px) {
+		.header__inner--master .header__logo-text {
+			display: none;
+		}
 	}
 
 	@media (max-width: 768px) {
