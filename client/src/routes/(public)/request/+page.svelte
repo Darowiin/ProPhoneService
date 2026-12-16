@@ -22,7 +22,6 @@
 		isMockMode,
 		isOrderActiveForClient,
 		type CreateOrderPayload,
-		type CreateOrderResult,
 		type ServiceDto
 	} from '../../../services/api.ts';
 
@@ -53,8 +52,6 @@
 		return () => { cancelled = true; };
 	});
 
-	/** Способ связи из макета V4: Телефон | VK (VK = подтверждение через бота). */
-	let contactChannel = $state<'phone' | 'vk'>('phone');
 	let problemDescription = $state('');
 	let visitDate = $state('');
 	let visitTime = $state('');
@@ -62,7 +59,6 @@
 	let servicesFailed = $state(false);
 	let touched = $state<Record<string, boolean>>({});
 	let apiFieldErrors = $state<Record<string, string>>({});
-	let submitting = $state(false);
 	/** Утверждённый сценарий недоступности мессенджера: повторить позже или оформить лично. */
 	let messengerUnavailable = $state(false);
 	// VK-флоу (карточка 10): заявка создаётся по кнопке «Подключить VK»,
@@ -177,10 +173,7 @@
 		!visitError
 	);
 
-	/** Кнопка «Отправить заявку» активна только в телефонном сценарии. */
-	const submitEnabled = $derived(formValid && !submitting && contactChannel === 'phone');
-	/** «Подключить VK» работает на валидной форме. */
-	const vkConnectEnabled = $derived(formValid && !submitting && !vkBusy && vkPhase !== 'awaiting' && vkPhase !== 'confirming');
+	const vkConnectEnabled = $derived(session.ready && formValid && vkPhase === 'idle');
 
 	function validateField(name: string): string | null {
 		switch (name) {
@@ -265,6 +258,8 @@
 		if (!formValid) return;
 
 		vkPhase = 'creating';
+		messengerUnavailable = false;
+		apiFieldErrors = {};
 		vkError = '';
 		const orderPhone = `+7${phoneDigits.slice(1)}`;
 		try {
@@ -285,13 +280,13 @@
 			// Авторизованный клиент получает заявку сразу: подтверждение не
 			// требуется, ссылка null — ведём на success после проверки активации.
 			if (!result.requiresContactConfirmation) {
-				vkPhase = 'idle';
 				const activated = await isOrderActiveForClient(vkOrderId);
 				if (activated) {
 					await goto(
 						`/request/success?id=${encodeURIComponent(vkOrderId)}&number=${encodeURIComponent(vkOrderNumber)}`
 					);
 				} else {
+					vkPhase = 'idle';
 					vkError = 'Заявка не активирована. Оформите заявку заново.';
 				}
 				return;
@@ -306,9 +301,28 @@
 			startVkResendTimer();
 			if (isMockMode) showToast('Демо-режим: подойдёт любой 6-значный код из VK', 'info');
 		} catch (error) {
-			// При ошибке фаза возвращается в idle (панель не открывается),
-			// ошибка показывается над кнопкой; vkPhase='awaiting' из try не трогаем.
 			vkPhase = 'idle';
+			const fieldMap: Record<string, string> = {
+				Name: 'name',
+				Phone: 'contact',
+				DeviceType: 'device',
+				DeviceManufacturer: 'device',
+				DeviceModel: 'device',
+				ServiceIds: 'services',
+				PreferredVisitAt: 'visit'
+			};
+			let mappedFieldError = false;
+			if (error instanceof ApiError) {
+				for (const [backendField, messages] of Object.entries(error.fieldErrors)) {
+					const formField = fieldMap[backendField];
+					if (!formField || !messages[0]) continue;
+					apiFieldErrors[formField] = messages[0];
+					touched[formField] = true;
+					mappedFieldError = true;
+				}
+			}
+			if (mappedFieldError) return;
+
 			if (error instanceof ApiError && error.status === 503) {
 				messengerUnavailable = true;
 			} else {
@@ -375,95 +389,8 @@
 	}
 
 	async function submit(): Promise<void> {
-		if (contactChannel === 'vk') {
-			if (vkPhase === 'awaiting') await confirmVk();
-			else if (vkPhase === 'idle') await connectVk();
-			return;
-		}
-
-		for (const field of ['name', 'device', 'services', 'contact', 'visit']) touched[field] = true;
-		if (!formValid || submitting) return;
-
-		submitting = true;
-		let result: CreateOrderResult;
-		const orderPhone = `+7${phoneDigits.slice(1)}`;
-		try {
-			const payload: CreateOrderPayload = {
-				name: clientName.trim(),
-				phone: orderPhone,
-				deviceType: 'Phone',
-				deviceManufacturer,
-				deviceModel,
-				preferredVisitAt: workshopWallTimeToUtcIso(visitDate, visitTime),
-				serviceIds: selectedServiceIds,
-				problemDescription: problemDescription.trim() || null
-			};
-			result = await createOrder(payload);
-		} catch (error) {
-			const fieldMap: Record<string, string> = {
-				Name: 'name',
-				Phone: 'contact',
-				Email: 'contact',
-				DeviceType: 'device',
-				DeviceManufacturer: 'device',
-				DeviceModel: 'device',
-				ServiceIds: 'services',
-				PreferredVisitAt: 'visit'
-			};
-			let mappedFieldError = false;
-			if (error instanceof ApiError) {
-				for (const [backendField, messages] of Object.entries(error.fieldErrors)) {
-					const formField = fieldMap[backendField];
-					if (!formField || !messages[0]) continue;
-					apiFieldErrors[formField] = messages[0];
-					touched[formField] = true;
-					mappedFieldError = true;
-				}
-			}
-			if (!mappedFieldError) {
-				if (error instanceof ApiError && error.status === 503) {
-					// Мессенджер недоступен (утверждённый текст из карточки 14):
-					// повторить попытку позже или оформить заказ лично.
-					messengerUnavailable = true;
-				} else {
-					showToast(
-						error instanceof Error ? error.message : 'Не удалось отправить заявку. Попробуйте ещё раз.',
-						'error'
-					);
-				}
-			}
-			submitting = false;
-
-			return;
-		}
-
-		// Card 10: любой PendingContact-результат идёт через VK-подтверждение.
-		// В телефонном сценарии — отдельный экран кода (макет V4, слева код /
-		// справа «Что в мессенджере»); VK-сценарий обрабатывается в форме.
-		if (result.requiresContactConfirmation) {
-			const param = new URLSearchParams({
-				id: result.id,
-				number: result.orderNumber,
-				...(result.messengerLink
-					? {
-							link: result.messengerLink.url,
-							expires: result.messengerLink.expiresAtUtc
-						}
-					: {})
-			});
-			await goto(`/request/confirm?${param}`);
-			return;
-		}
-
-		const query = new URLSearchParams({
-			id: result.id,
-			device: deviceName,
-			services: selectedServices.map((item) => serviceMeta(item.name).displayName).join(', '),
-			price: String(estimateTotal),
-			date: visitDate,
-			time: visitTime
-		});
-		await goto(`/request/success?${query}`);
+		if (vkPhase === 'awaiting') await confirmVk();
+		else if (vkPhase === 'idle') await connectVk();
 	}
 </script>
 
@@ -605,33 +532,7 @@
 			</div>
 
 			<div class="field">
-				<p class="label" id="channel-label">Способ связи</p>
-				<div class="contact-tabs" role="tablist" aria-labelledby="channel-label">
-					<button
-						type="button"
-						class="contact-tab"
-						class:contact-tab--active={contactChannel === 'phone'}
-						role="tab"
-						aria-selected={contactChannel === 'phone'}
-						onclick={() => (contactChannel = 'phone')}
-					>
-						Телефон
-					</button>
-					<button
-						type="button"
-						class="contact-tab"
-						class:contact-tab--active={contactChannel === 'vk'}
-						role="tab"
-						aria-selected={contactChannel === 'vk'}
-						onclick={() => (contactChannel = 'vk')}
-					>
-						VK
-					</button>
-				</div>
-			</div>
-
-			<div class="field">
-				<label class="label" for="contact">{contactChannel === 'vk' ? 'VK на этот номер' : 'Номер телефона'}</label>
+				<label class="label" for="contact">Номер телефона</label>
 				<input
 					id="contact"
 					class="input"
@@ -643,20 +544,18 @@
 					onblur={() => markTouched('contact')}
 				/>
 				<span class="hint">
-					{contactChannel === 'vk'
-						? 'Код подтверждения придёт в VK-сообщения этого номера. Заявка уйдёт после подключения.'
-						: 'Только для связи по ремонту. Никаких рекламных сообщений.'}
+					{session.user ? 'Для связи по ремонту.' : 'Для связи по ремонту. Код подтверждения придёт в сообщения VK.'}
 				</span>
 				{#if fieldError('contact')}
 					<span class="error" role="alert">{fieldError('contact')}</span>
 				{/if}
 			</div>
 
-			{#if contactChannel === 'vk' && vkError && vkPhase === 'idle'}
+			{#if vkError && vkPhase === 'idle'}
 				<p class="form-error" role="alert">{vkError}</p>
 			{/if}
 
-			{#if contactChannel === 'vk' && (vkPhase === 'awaiting' || vkPhase === 'confirming')}
+			{#if (vkPhase === 'awaiting' || vkPhase === 'confirming')}
 				<div class="vk-panel" role="group" aria-label="Подключение VK">
 					<div class="vk-panel__head">
 						<p class="vk-panel__title">
@@ -732,18 +631,9 @@
 				</div>
 			{/if}
 
-			{#if contactChannel === 'phone'}
-				<Button type="submit" size="lg" disabled={!submitEnabled}>
-					{submitting ? 'Отправляем…' : 'Отправить заявку'}
-				</Button>
-			{:else if vkPhase !== 'awaiting' && vkPhase !== 'confirming'}
-				<Button
-					type="button"
-					size="lg"
-					disabled={!vkConnectEnabled}
-					onclick={() => connectVk()}
-				>
-					{vkPhase === 'creating' ? 'Подключаем…' : 'Подключить VK'}
+			{#if vkPhase === 'idle' || vkPhase === 'creating'}
+				<Button type="submit" size="lg" disabled={!vkConnectEnabled}>
+					{vkPhase === 'creating' ? 'Отправляем…' : session.user ? 'Отправить заявку' : 'Подключить VK'}
 				</Button>
 			{/if}
 
@@ -1173,34 +1063,6 @@
 	.offline-note__retry:hover {
 		text-decoration: underline;
 		text-underline-offset: 3px;
-	}
-
-	.contact-tabs {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 6px;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 10px;
-		padding: 5px;
-	}
-
-	.contact-tab {
-		padding: 9px 14px;
-		border-radius: 7px;
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--muted);
-		transition: background 0.15s ease, color 0.15s ease;
-	}
-
-	.contact-tab:hover {
-		color: var(--text);
-	}
-
-	.contact-tab--active {
-		background: var(--accent);
-		color: #fff;
 	}
 
 	.vk-panel {

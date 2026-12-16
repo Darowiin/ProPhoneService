@@ -5,15 +5,13 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { session } from '#lib/auth/session.svelte.ts';
 	import { showToast } from '#lib/components/toast.svelte.ts';
-	import { fetchMyOrders, fetchMyOrderById, type AccountOrderDto } from '../../../services/api.ts';
+	import { fetchMyOrders, fetchMyProfile, type AccountOrderDto } from '../../../services/api.ts';
 
-	// The API session carries only email/role; the display name and phone come
-	// from the client record attached to the first fetched order detail.
 	let profileName = $state<string | null>(null);
 	let profilePhone = $state<string | null>(null);
 
 	const ready = $derived(session.ready && !!session.user);
-	const displayName = $derived(profileName ?? session.user?.phone ?? '');
+	const displayName = $derived(profileName?.trim() || (session.role === 'Master' ? 'Мастер' : 'Клиент'));
 	const contactText = $derived(profilePhone ?? session.user?.phone ?? '');
 
 	let orders = $state<AccountOrderDto[]>([]);
@@ -64,18 +62,21 @@
 			.finally(() => (loading = false));
 	});
 
-	// Fill name/phone from the first order's client record (one extra request).
 	$effect(() => {
-		const first = orders[0];
-		if (!first || profileName) return;
-		fetchMyOrderById(first.id)
-			.then((detail) => {
-				profileName = detail.clientName ?? null;
-				profilePhone = detail.clientPhone ?? null;
+		if (!ready) return;
+		let cancelled = false;
+
+		fetchMyProfile()
+			.then((profile) => {
+				if (cancelled) return;
+				profileName = profile.name;
+				profilePhone = profile.phone;
 			})
 			.catch(() => {
-				// profile stays on the email fallback
+				if (!cancelled) showToast('Не удалось загрузить профиль.', 'error');
 			});
+
+		return () => { cancelled = true; };
 	});
 
 	async function signOut(): Promise<void> {
@@ -92,13 +93,13 @@
 		<div class="account__head">
 			<div>
 				<Eyebrow>Личный кабинет</Eyebrow>
-				<h1 class="account__title">{(profileName ?? displayName).split(/[\s@]/)[0]}, рады вас видеть</h1>
+				<h1 class="account__title">{displayName.split(/[\s@]/)[0]}, рады вас видеть</h1>
 				<p class="account__lead">Ваши устройства, история обращений и всё, что нужно знать о текущем ремонте.</p>
 			</div>
 			<div class="profile">
 				<span class="profile__avatar" aria-hidden="true">{initials(displayName)}</span>
 				<div class="profile__info">
-					<p class="profile__name">{profileName ?? displayName}</p>
+					<p class="profile__name">{displayName}</p>
 					<p class="profile__contact">{contactText}</p>
 				</div>
 				<button class="profile__signout" type="button" onclick={signOut}>Выйти ↗</button>

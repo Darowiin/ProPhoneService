@@ -30,28 +30,29 @@
 
 	const priceFormat = new Intl.NumberFormat('ru-RU');
 
+	let dateFrom = $state('');
+	let dateTo = $state('');
+	const dateFilterActive = $derived(!!dateFrom || !!dateTo);
+	const visitDay = new Intl.DateTimeFormat('sv-SE', { timeZone: workshop.timeZone });
+
+	const matching = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		return orders.filter((order) => {
+			if (dateFilterActive) {
+				if (!order.preferredVisitAt) return false;
+				const day = visitDay.format(new Date(order.preferredVisitAt));
+				if ((dateFrom && day < dateFrom) || (dateTo && day > dateTo)) return false;
+			}
+
+			return !q || order.clientName?.toLowerCase().includes(q) ||
+				order.deviceName.toLowerCase().includes(q) ||
+				(isMockMode && order.orderNumber.toLowerCase().includes(q));
+		});
+	});
+
 	const filtered = $derived(
-		orders
+		matching
 			.filter((o) => filter === 'all' || o.status === filter)
-			.filter((o) => {
-				if (!dateFilterActive) return true;
-				// Same semantics as the API request (visitFrom/visitTo): the range
-				// applies to the preferred visit time, not the creation date.
-				const visit = Date.parse(o.preferredVisitAt ?? '');
-				if (Number.isNaN(visit)) return false;
-				const from = dateFrom ? Date.parse(`${dateFrom}T00:00:00`) : -Infinity;
-				const to = dateTo ? Date.parse(`${dateTo}T23:59:59.999`) : Infinity;
-				return visit >= from && visit <= to;
-			})
-			.filter((o) => {
-				const q = query.trim().toLowerCase();
-				if (!q) return true;
-				return (
-					o.orderNumber.toLowerCase().includes(q) ||
-					(o.clientName?.toLowerCase().includes(q) ?? false) ||
-					o.deviceName.toLowerCase().includes(q)
-				);
-			})
 			.toSorted((a, b) => {
 				const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
 				return sort === 'new' ? diff : -diff;
@@ -63,19 +64,15 @@
 	const pageOrders = $derived(filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE));
 
 	const chips = $derived<{ id: StatusFilter; label: string; count: number | string }[]>([
-		{ id: 'all', label: 'Все', count: orders.length },
-		{ id: 'Created', label: 'Принята', count: stats?.statusCounts.Created ?? '…' },
-		{ id: 'InProgress', label: 'В ремонте', count: stats?.statusCounts.InProgress ?? '…' },
-		{ id: 'Ready', label: 'Готов к выдаче', count: stats?.statusCounts.Ready ?? '…' }
+		{ id: 'all', label: 'Все', count: matching.length },
+		{ id: 'Created', label: 'Принята', count: matching.filter((order) => order.status === 'Created').length },
+		{ id: 'InProgress', label: 'В ремонте', count: matching.filter((order) => order.status === 'InProgress').length },
+		{ id: 'Ready', label: 'Готов к выдаче', count: matching.filter((order) => order.status === 'Ready').length }
 	]);
 
-	// ── Date filter (sprint-2 card 15) ─────────────────────────────────────
-	let dateFrom = $state('');
-	let dateTo = $state('');
-
-	async function loadOrders(from: string, to: string, signal: AbortSignal) {
+	async function loadOrders(signal: AbortSignal) {
 		try {
-			for await (const batch of fetchOrderPages({ from, to }, signal)) {
+			for await (const batch of fetchOrderPages(signal)) {
 				if (signal.aborted) return;
 				orders.push(...batch);
 			}
@@ -98,13 +95,9 @@
 		loadError = false;
 		loading = true;
 
-		void loadOrders(dateFrom, dateTo, controller.signal);
+		void loadOrders(controller.signal);
 		return () => controller.abort();
 	});
-
-	// Client-side double-filter: exact today even before backend card 7 ships;
-	// once it filters server-side the client pass is a no-op on the same range.
-	const dateFilterActive = $derived(!!dateFrom || !!dateTo);
 
 	function resetDateFilter(): void {
 		dateFrom = '';
@@ -115,6 +108,8 @@
 	$effect(() => {
 		void filter;
 		void query;
+		void dateFrom;
+		void dateTo;
 		page = 1;
 	});
 
@@ -143,15 +138,8 @@
 	}
 
 	// ── Formatting ──────────────────────────────────────────────────────────
-	function formatDate(iso: string): string {
-		return new Date(iso).toLocaleDateString('ru-RU', {
-			day: '2-digit',
-			month: '2-digit',
-			timeZone: workshop.timeZone
-		});
-	}
-
-	function formatVisit(iso: string): string {
+	function formatVisit(iso: string | null): string {
+		if (!iso) return '—';
 		return new Date(iso).toLocaleString('ru-RU', {
 			dateStyle: 'short',
 			timeStyle: 'short',
@@ -249,19 +237,17 @@
 			<input
 				class="daterange__input"
 				type="date"
-				aria-label="Заявки с даты"
+				aria-label="Дата визита с"
 				max={dateTo || undefined}
 				bind:value={dateFrom}
-				onchange={() => (page = 1)}
 			/>
 			<span class="daterange__dash" aria-hidden="true">—</span>
 			<input
 				class="daterange__input"
 				type="date"
-				aria-label="Заявки по дату"
+				aria-label="Дата визита по"
 				min={dateFrom || undefined}
 				bind:value={dateTo}
-				onchange={() => (page = 1)}
 			/>
 			{#if dateFrom || dateTo}
 				<button class="daterange__reset" type="button" onclick={resetDateFilter}>Сбросить</button>
@@ -285,11 +271,11 @@
 					<thead>
 						{#if isMockMode}
 							<tr>
-								<th scope="col">№ заявки</th><th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Услуга</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата</th>
+								<th scope="col">№ заявки</th><th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Услуга</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата визита</th>
 							</tr>
 						{:else}
 							<tr>
-								<th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Причина обращения</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата</th>
+								<th scope="col">Клиент</th><th scope="col">Устройство</th><th scope="col">Причина обращения</th><th scope="col">Цена</th><th scope="col">Статус</th><th scope="col">Дата визита</th>
 							</tr>
 						{/if}
 					</thead>
@@ -303,14 +289,14 @@
 									<td class="row__service">{order.serviceName ?? '—'}</td>
 									<td class="row__price">{price(order)}</td>
 									<td><StatusSelect status={order.status} disabled={changing !== null} onchange={(next) => onStatusChange(order, next)} /></td>
-									<td class="row__date">{formatDate(order.createdAt)}</td>
+									<td class="row__date">{formatVisit(order.preferredVisitAt)}</td>
 								{:else}
 									<td class="row__client">{order.clientName ?? '—'}</td>
 									<td class="row__device">{order.deviceName}</td>
 									<td class="row__problem">{order.problem ?? order.serviceName ?? '—'}</td>
 									<td class="row__price">{price(order)}</td>
 									<td><StatusSelect status={order.status} disabled={changing !== null} onchange={(next) => onStatusChange(order, next)} /></td>
-									<td class="row__date">{formatDate(order.createdAt)}</td>
+									<td class="row__date">{formatVisit(order.preferredVisitAt)}</td>
 								{/if}
 							</tr>
 						{/each}
@@ -324,15 +310,12 @@
 					<li class="card">
 						<div class="card__head">
 							<span class="card__number" title={isMockMode ? order.id : undefined}>{isMockMode ? displayReference(order) : (order.clientName ?? 'Клиент без имени')}</span>
-							<span class="card__date">{formatDate(order.createdAt)}</span>
+							<span class="card__date">Визит: {formatVisit(order.preferredVisitAt)}</span>
 						</div>
 						<p class="card__device">{order.deviceName}</p>
 						{#if isMockMode}
 							<p class="card__client">{order.clientName ?? '—'}</p>
 							<p class="card__service">{order.serviceName ?? '—'}</p>
-						{/if}
-						{#if !isMockMode}
-							<p class="card__service">Желаемый визит: {order.preferredVisitAt ? formatVisit(order.preferredVisitAt) : '—'}</p>
 						{/if}
 						<div class="card__bottom">
 							{#if isMockMode}

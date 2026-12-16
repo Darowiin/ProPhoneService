@@ -462,21 +462,13 @@ const delay = (ms = 250) => {
 	return promise;
 };
 
-/** Sprint-2 card 7: filter by the preferred visit date (ISO yyyy-mm-dd). */
-interface FetchOrdersOptions {
-	from?: string;
-	to?: string;
-}
-
-export async function* fetchOrderPages(options: FetchOrdersOptions, signal: AbortSignal) {
+export async function* fetchOrderPages(signal: AbortSignal) {
 	if (isMockMode) {
 		yield [...orders];
 		return;
 	}
 
 	const params = new URLSearchParams();
-	if (options.from) params.set('visitFrom', `${options.from}T00:00:00Z`);
-	if (options.to) params.set('visitTo', `${options.to}T23:59:59Z`);
 
 	// Новая заявка может сдвинуть границу страниц во время загрузки.
 	const seen = new Set<string>();
