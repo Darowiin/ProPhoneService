@@ -5,7 +5,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { session } from '#lib/auth/session.svelte.ts';
 	import { showToast } from '#lib/components/toast.svelte.ts';
-	import { fetchMyOrders, fetchMyProfile, type AccountOrderDto } from '../../../services/api.ts';
+	import { fetchMyOrderPages, fetchMyProfile, type AccountOrderDto } from '../../../services/api.ts';
 
 	let profileName = $state<string | null>(null);
 	let profilePhone = $state<string | null>(null);
@@ -47,19 +47,32 @@
 			.join('');
 	}
 
+	async function loadOrders(signal: AbortSignal) {
+		try {
+			for await (const batch of fetchMyOrderPages(signal)) {
+				if (signal.aborted) return;
+				orders.push(...batch);
+			}
+		} catch {
+			if (!signal.aborted) loadError = true;
+		} finally {
+			if (!signal.aborted) loading = false;
+		}
+	}
+
 	$effect(() => {
 		if (!session.ready) return;
 		if (!session.user) {
 			goto('/login?next=/account');
 			return;
 		}
-		fetchMyOrders()
-			.then((list) => (orders = list))
-			.catch(() => {
-				loadError = true;
-				showToast('Не удалось загрузить ремонты. Попробуйте обновить страницу.', 'error');
-			})
-			.finally(() => (loading = false));
+
+		const controller = new AbortController();
+		orders = [];
+		loading = true;
+		loadError = false;
+		void loadOrders(controller.signal);
+		return () => controller.abort();
 	});
 
 	$effect(() => {
@@ -129,21 +142,19 @@
 
 		<section class="orders" aria-label="Мои заказы">
 			<h2 class="orders__title">Мои заказы</h2>
-			{#if loading}
+			{#if loading && !orders.length}
 				<div class="skeleton">
 					{#each ['r1', 'r2', 'r3', 'r4'] as row (row)}
 						<div class="skeleton__row"><span class="skeleton__line skeleton__line--lg"></span><span class="skeleton__line"></span></div>
 					{/each}
 				</div>
-			{:else if loadError}
-				<p class="state state--error">Ремонты не загрузились. Обновите страницу.</p>
-			{:else if visible.length === 0}
+			{:else if visible.length === 0 && !loading && !loadError}
 				<div class="empty">
 					<p class="empty__title">Заявок нет</p>
 					<p class="empty__text">Сломался телефон? Оставьте заявку — история появится здесь.</p>
 					<Button href="/request" size="md">Оставить заявку</Button>
 				</div>
-			{:else}
+			{:else if visible.length}
 				<div class="table">
 					<div class="table__head">
 						<span>Устройство / ремонт</span><span>Дата</span><span>Статус</span><span>Цена</span>
@@ -160,6 +171,11 @@
 						</a>
 					{/each}
 				</div>
+			{/if}
+			{#if loadError}
+				<p class="state state--error" role="alert">Не удалось загрузить все заявки. Обновите страницу.</p>
+			{:else if loading && orders.length}
+				<p class="state" role="status">Загружаем остальные заявки…</p>
 			{/if}
 		</section>
 

@@ -462,23 +462,28 @@ const delay = (ms = 250) => {
 	return promise;
 };
 
+async function* fetchPages<T extends { id: string }>(path: string, signal: AbortSignal) {
+	// Новая заявка может сдвинуть границу страниц во время загрузки.
+	const seen = new Set<string>();
+	for (let page = 1; !signal.aborted; page++) {
+		const items = await request<T[]>(`${path}?page=${page}`, { signal });
+		const batch = items.filter((order) => !seen.has(order.id));
+		if (!batch.length) return;
+
+		for (const order of batch) seen.add(order.id);
+		yield batch;
+		if (items.length < apiPageSize) return;
+	}
+}
+
 export async function* fetchOrderPages(signal: AbortSignal) {
 	if (isMockMode) {
 		yield [...orders];
 		return;
 	}
 
-	const params = new URLSearchParams();
-
-	// Новая заявка может сдвинуть границу страниц во время загрузки.
-	const seen = new Set<string>();
-	for (let page = 1; !signal.aborted; page++) {
-		params.set('page', String(page));
-		const items = await request<MasterOrderListItem[]>('/orders?' + params, { signal });
-		const batch = items.filter((order) => !seen.has(order.id));
-		for (const order of batch) seen.add(order.id);
+	for await (const batch of fetchPages<MasterOrderListItem>('/orders', signal)) {
 		yield batch.map(asFrontendOrder);
-		if (items.length < apiPageSize) return;
 	}
 }
 
@@ -805,21 +810,20 @@ interface BackendOrderListItemLike {
 }
 
 /** Orders of the signed-in client (mock mode: the demo account from the mockup). */
-export async function fetchMyOrders(): Promise<AccountOrderDto[]> {
+export async function* fetchMyOrderPages(signal: AbortSignal) {
 	if (isMockMode) {
 		await delay();
-		return accountMock.orders.map((order, index) => ({
+		yield accountMock.orders.map((order, index) => ({
 			...order,
 			orderNumber: `З-${String(1048 - index).padStart(6, '0')}`,
 			timeline: [...order.timeline]
 		}));
+		return;
 	}
 
-	const items = await request<BackendOrderListItemLike[]>('/me/orders');
-	// Без прогрева деталей каждой строки: карточка запрашивает деталь при
-	// открытии — страница из 25 заявок не тратит квоту деталей (nginx 30/мин
-	// на /orders/{id}) и не ловит 429 на чтении списков.
-	return items.map(mapMeOrder);
+	for await (const batch of fetchPages<BackendOrderListItemLike>('/me/orders', signal)) {
+		yield batch.map(mapMeOrder);
+	}
 }
 
 /** Проверка перед success-экраном: заявка доступна клиенту и активирована
