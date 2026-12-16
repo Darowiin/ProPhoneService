@@ -231,23 +231,16 @@ const orders: RepairOrderDto[] = [
 	}
 ];
 
-// Master panel stats derived from the loaded orders. The current backend DTO
-// returns no revenue or client fields, so those cards render placeholders live.
-
 export interface MasterStats {
 	todayCount: number;
 	todayDelta: string;
 	inWork: number;
 	inWorkNote: string;
-	revenueMonth: string | null;
-	revenueNote: string;
 	clientsCount: number | null;
 	clientsNote: string;
 	totalOrders: number;
 	statusCounts: Record<RepairStatus, number>;
 }
-
-const priceFormat = new Intl.NumberFormat('ru-RU');
 
 export function deriveMasterStats(
 	source: RepairOrderDto[],
@@ -266,11 +259,6 @@ export function deriveMasterStats(
 	let yesterdayCount = 0;
 	let inWork = 0;
 	const clients = new Set<string>();
-	const nowMonth = now.getUTCMonth();
-	const nowYear = now.getUTCFullYear();
-	const monthStart = Date.UTC(nowYear, nowMonth, 1);
-	let monthRevenue = 0;
-	let monthCompleted = 0;
 
 	for (const order of source) {
 		if (order.status) statusCounts[order.status]++;
@@ -279,16 +267,8 @@ export function deriveMasterStats(
 		if (sameWorkshopDay(created, now)) todayCount++;
 		if (sameWorkshopDay(created, new Date(now.getTime() - 86_400_000))) yesterdayCount++;
 		if (order.status === 'InProgress') inWork++;
-		// API mode warms the price for every loaded row (detail enrichment),
-		// so the month revenue is computable locally — but only over the
-		// loaded page, hence the honest note for the backend mode.
-		if (order.status === 'Completed' && order.price !== null && created.getTime() >= monthStart) {
-			monthRevenue += order.price;
-			monthCompleted++;
-		}
 	}
 
-	const monthName = now.toLocaleDateString('ru-RU', { month: 'long', timeZone: workshop.timeZone });
 	const delta = todayCount - yesterdayCount;
 	return {
 		todayCount,
@@ -298,10 +278,6 @@ export function deriveMasterStats(
 				: `${delta > 0 ? '+' : ''}${delta} к предыдущему дню`,
 		inWork,
 		inWorkNote: 'На мастере с момента приёма',
-		revenueMonth: `${priceFormat.format(monthRevenue)} ₽`,
-		revenueNote: backendMode
-			? `по загруженным заявкам · ${monthCompleted} ${pluralize(monthCompleted, ['ремонт', 'ремонта', 'ремонтов'])}`
-			: `${monthName} ${now.getUTCFullYear()} · ${monthCompleted} ${pluralize(monthCompleted, ['ремонт', 'ремонта', 'ремонтов'])}`,
 		clientsCount: clients.size,
 		clientsNote: backendMode ? 'уникальные клиенты в выборке' : 'Клиенты в мок-данных',
 		totalOrders: source.length,
@@ -318,14 +294,6 @@ function sameWorkshopDay(a: Date, b: Date): boolean {
 	});
 
 	return format.format(a) === format.format(b);
-}
-
-function pluralize(n: number, forms: [string, string, string]): string {
-	const mod10 = n % 10;
-	const mod100 = n % 100;
-	if (mod10 === 1 && mod100 !== 11) return forms[0];
-	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
-	return forms[2];
 }
 
 let nextOrderNumber = 1049;
@@ -588,14 +556,14 @@ export async function fetchMasterClients(search: string, page: number, signal: A
 	return request('/master/clients?' + params, { signal });
 }
 
-export async function fetchMasterStats(period: StatsPeriod): Promise<MasterStatsDto> {
+export async function fetchMasterStats(period: StatsPeriod, signal?: AbortSignal): Promise<MasterStatsDto> {
 	if (isMockMode) return mockMasterStats(period);
 	const raw = await request<{
 		fromUtc: string | null;
 		toUtc: string | null;
 		completedTotalPrice: number;
 		completedByDeviceType: { type: string; count: number }[];
-	}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`);
+	}>(`/master/stats?period=${period.charAt(0).toUpperCase()}${period.slice(1)}`, { signal });
 
 	return {
 		repairsByType: Object.fromEntries(

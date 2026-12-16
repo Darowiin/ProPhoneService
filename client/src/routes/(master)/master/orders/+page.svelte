@@ -4,6 +4,8 @@
 	import { workshop } from '../../../../mocks/db.ts';
 	import {
 		fetchOrderPages,
+		fetchMasterStats,
+		type MasterStatsDto,
 		deriveMasterStats,
 		isMockMode,
 		changeOrderStatus,
@@ -16,6 +18,9 @@
 	// ── Data ───────────────────────────────────────────────────────────────
 	let orders = $state<RepairOrderDto[]>([]);
 	let stats = $state<MasterStats | null>(null);
+	let monthlyStats = $state<MasterStatsDto | null>(null);
+	let monthlyError = $state(false);
+	let issuanceVersion = $state(0);
 	let loading = $state(true);
 	let loadError = $state(false);
 
@@ -99,6 +104,24 @@
 		return () => controller.abort();
 	});
 
+	// После выдачи заново запрашиваем тот же месячный отчёт, что и на вкладке «Отчёты».
+	$effect(() => {
+		void issuanceVersion;
+		const controller = new AbortController();
+		monthlyStats = null;
+		monthlyError = false;
+
+		fetchMasterStats('month', controller.signal)
+			.then((result) => {
+				if (!controller.signal.aborted) monthlyStats = result;
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) monthlyError = true;
+			});
+
+		return () => controller.abort();
+	});
+
 	function resetDateFilter(): void {
 		dateFrom = '';
 		dateTo = '';
@@ -123,6 +146,7 @@
 		order.status = next;
 		try {
 			await changeOrderStatus(order.id, next);
+			if (next === 'Completed') issuanceVersion++;
 			stats = deriveMasterStats(orders, !isMockMode);
 			showToast(`Заявка ${displayReference(order)}: статус изменён на «${statusLabels[next]}»`);
 		} catch (error) {
@@ -186,8 +210,10 @@
 			</article>
 			<article class="stat">
 				<p class="stat__label">Выручка за месяц</p>
-				<p class="stat__value">{stats.revenueMonth ?? '—'}</p>
-				<p class="stat__note">{stats.revenueNote}</p>
+				<p class="stat__value">{monthlyStats ? `${priceFormat.format(monthlyStats.completedSum)} ₽` : '—'}</p>
+				<p class="stat__note">
+					{monthlyStats ? `Выдано устройств: ${monthlyStats.completedCount}` : monthlyError ? 'Отчёт недоступен' : 'Загружаем отчёт…'}
+				</p>
 			</article>
 			<article class="stat">
 				<p class="stat__label">Клиенты</p>
