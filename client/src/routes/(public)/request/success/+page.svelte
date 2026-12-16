@@ -48,18 +48,14 @@
 		return () => { cancelled = true; };
 	});
 
-	const date = $derived(order?.preferredVisitAt);
-	const time = $derived(page.url.searchParams.get('time') ?? '');
-	const dateFormatted = $derived(
-		date
-			? new Date(date.length === 10 ? `${date}T12:00:00Z` : date).toLocaleDateString('ru-RU', {
-				day: 'numeric',
-				month: 'long',
-				timeZone: workshop.timeZone
-			})
-			: ''
-	);
-
+	const visitFormat = new Intl.DateTimeFormat('ru-RU', {
+		day: 'numeric',
+		month: 'long',
+		year: 'numeric',
+		hour: '2-digit',
+		minute: '2-digit',
+		timeZone: workshop.timeZone
+	});
 </script>
 
 {#if orderId}
@@ -96,8 +92,11 @@
 					{#if order.serviceName}
 						<div><dt>Услуги</dt><dd>{order.serviceName}</dd></div>
 					{/if}
-					{#if dateFormatted}
-						<div><dt>Дата визита</dt><dd>{dateFormatted}{time ? `, ${time}` : ''}</dd></div>
+					{#if order.preferredVisitAt}
+						<div>
+							<dt>Дата и время визита</dt>
+							<dd>{visitFormat.format(new Date(order.preferredVisitAt))}</dd>
+						</div>
 					{/if}
 					<div>
 						<dt>Ориентировочная цена</dt>
